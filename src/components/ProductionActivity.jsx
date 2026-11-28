@@ -3,6 +3,7 @@ import { supabase, supabaseReady } from '../supabaseClient'
 import { formatDate } from '../utils/formatDate.js'
 import { computeDryerTotals } from '../utils/dryerTotals.js'
 import DryerFieldHistory from './DryerFieldHistory.jsx'
+import BatchOperatorActivity from './BatchOperatorActivity.jsx'
 import { Bags25TotalCell, Bags5010TotalCell, KgTotalCell, TotalsLeadCell } from './DryerTotalCell.jsx'
 import './ProductionActivity.css'
 
@@ -422,6 +423,20 @@ function QcCard({ row }) {
   )
 }
 
+// Clickable heading of a record block (click to show / hide its 36-hour data).
+function BlockTitle({ open, onClick, count, children }) {
+  return (
+    <h2 className="pa-block-title">
+      <button type="button" className="pa-block-toggle" onClick={onClick} aria-expanded={open}>
+        <span className="pa-block-caret" aria-hidden="true">{open ? '▼' : '▶'}</span>
+        <span className="pa-block-name">{children}</span>
+        {typeof count === 'number' && <span className="pa-block-count">{count}</span>}
+        <span className="pa-block-hint">{open ? 'Click to hide' : 'Click to view last 36 hours'}</span>
+      </button>
+    </h2>
+  )
+}
+
 export default function ProductionActivity() {
   const [rows, setRows] = useState([])
   const [qcRows, setQcRows] = useState([])   // qc_activity_draft (Finished Goods live feed)
@@ -432,6 +447,9 @@ export default function ProductionActivity() {
   // drop out of the view even without a new Realtime event.
   const [, setTick] = useState(0)
   const channelRef = useRef(null)
+  // Each record block is collapsed until clicked; only then is its data shown.
+  const [open, setOpen] = useState({ dryer: false, qc: false, bo: false })
+  const toggle = key => setOpen(o => ({ ...o, [key]: !o[key] }))
 
   const fetchRows = useCallback(async () => {
     if (!supabaseReady || !supabase) {
@@ -519,7 +537,7 @@ export default function ProductionActivity() {
           <div>
             <div className="pa-title">Activity</div>
             <div className="pa-subtitle">
-              Live hourly log from Dryer Operator — View only <span className="pa-subtitle-hi">| केवल पढ़ने के लिए</span>
+              Live records from Dryer Operator, Quality Control and Batch Operator — View only <span className="pa-subtitle-hi">| केवल पढ़ने के लिए</span>
             </div>
           </div>
         </div>
@@ -540,11 +558,14 @@ export default function ProductionActivity() {
       {loading && <div className="pa-status">Loading…</div>}
       {error && <div className="pa-error">Error: {error}</div>}
 
-      {!loading && !error && groups.length === 0 && qcGroups.length === 0 && (
-        <div className="pa-status">No active entries in the last 24 hours.</div>
+      {/* ── Block 1: Dryer Operator Record ── */}
+      <section className="pa-block pa-block-dryer">
+      <BlockTitle open={open.dryer} onClick={() => toggle('dryer')}>Dryer Operator Record</BlockTitle>
+      {open.dryer && !loading && !error && groups.length === 0 && (
+        <div className="pa-status">No active Dryer Operator entries in the last 36 hours.</div>
       )}
 
-      {groups.map(g => {
+      {open.dryer && groups.map(g => {
         const submittedAt = g.lastSavedAt ? new Date(g.lastSavedAt) : null
         const remainingMs = submittedAt ? EXPIRY_MS - (Date.now() - submittedAt.getTime()) : 0
         return (
@@ -584,9 +605,24 @@ export default function ProductionActivity() {
         )
       })}
 
-      {qcGroups.map(r => (
-        <QcCard key={`${r.dryer}|${r.log_date}|${r.grade}|${r.batch_no}`} row={r} />
-      ))}
+      </section>
+
+      {/* ── Block 2: Quality Control Record ── */}
+      <section className="pa-block pa-block-qc">
+        <BlockTitle open={open.qc} onClick={() => toggle('qc')}>Quality Control Record</BlockTitle>
+        {open.qc && !loading && !error && qcGroups.length === 0 && (
+          <div className="pa-status">No active Quality Control entries in the last 36 hours.</div>
+        )}
+        {open.qc && qcGroups.map(r => (
+          <QcCard key={`${r.dryer}|${r.log_date}|${r.grade}|${r.batch_no}`} row={r} />
+        ))}
+      </section>
+
+      {/* ── Block 3: Batch Operator Record (own live feed) ── */}
+      <section className="pa-block pa-block-bo">
+        <BlockTitle open={open.bo} onClick={() => toggle('bo')}>Batch Operator Record</BlockTitle>
+        {open.bo && <BatchOperatorActivity />}
+      </section>
     </div>
   )
 }

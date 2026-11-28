@@ -322,6 +322,9 @@ function syncPass_() {
     }
   }
 
+  // Keep empty Batch Operator rows plain (yellow only on real Batch Total rows).
+  try { boFinalizeTouchedTabs_(); } catch (e) { /* cosmetic */ }
+
   ack_(cfg, done, failed);
   return pulled.rows.length;
 }
@@ -1213,6 +1216,7 @@ function boWriteJobCard_(ss, row, p) {
 
   if (block.length === 0) return;   // empty job card → nothing to show
 
+  boEnsureCapacity_(sh, block.length);
   boWriteBlock_(sh, BO_JOBCARD_HEADER, block, pk + '|');
   formatTab_(sh, BO_JOBCARD_HEADER.length);
   boStyleTotalRows_(sh, BO_JOBCARD_HEADER.length, pk + '|');
@@ -1223,6 +1227,7 @@ function boWriteTraceability_(ss, row, p) {
   var sh = ensureTab_(ss, BO_TAB.TRACE, BO_TRACE_HEADER);
   var pk = String(row.source_pk);
   var rows = Array.isArray(p.rows) ? p.rows : [];
+  boEnsureCapacity_(sh, rows.length);
   var date = fmtDate_(p.date);
   var fields = ['batch_no', 'charge_tank', 'charge_start', 'charge_stop',
     'hs_tank', 'hs_start', 'hs_stop', 'lst_tank', 'lst_start', 'lst_stop',
@@ -1259,6 +1264,7 @@ function boWriteTraceability_(ss, row, p) {
 function boWriteConsumption_(ss, row, p) {
   var sh = ensureTab_(ss, BO_TAB.CONSUMPTION, BO_CONSUMPTION_HEADER);
   var rows = Array.isArray(p.rows) ? p.rows : [];
+  boEnsureCapacity_(sh, rows.length);
 
   for (var i = 0; i < rows.length; i++) {
     var r = rows[i] || {};
@@ -1332,6 +1338,85 @@ function boWriteBlock_(sh, header, block, prefix) {
     values.push(full);
   }
   sh.getRange(start, 1, m, keyColIndex).setValues(values);
+}
+
+/* ── Batch Operator — row capacity + empty-row formatting ────────────────────
+ *
+ * Google Sheets shows "Add 1000 more rows at the bottom" when the data reaches
+ * the last grid row, and copies the formatting of the LAST row to every added
+ * row (so rows added after a yellow "Batch Total" row all turned yellow).
+ *
+ *  • boEnsureCapacity_  grows the grid BEFORE it fills up (no prompt, no stall).
+ *  • boResetEmptyFormat_ makes every EMPTY row below the data plain (white,
+ *    normal weight). Yellow stays ONLY on real "Batch Total" rows, which are
+ *    styled by boStyleTotalRows_ (unchanged) once they are written.
+ */
+var BO_MIN_SPARE_ROWS = 200;    // grow when fewer empty rows than this remain
+var BO_GROW_ROWS = 1000;        // rows added per growth step
+var BO_ONE_TIME_BUFFER = 5000;  // spare rows added by cleanBatchOpEmptyRows()
+var BO_TOUCHED_ = {};           // tab name → true, filled by writers each pass
+
+function boEnsureCapacity_(sh, needRows) {
+  try {
+    var lastRow = sh.getLastRow();
+    var spare = sh.getMaxRows() - lastRow;
+    if (spare < (needRows || 0) + BO_MIN_SPARE_ROWS) {
+      sh.insertRowsAfter(sh.getMaxRows(), BO_GROW_ROWS + (needRows || 0));
+    }
+    BO_TOUCHED_[sh.getName()] = true;
+  } catch (e) {
+    Logger.log('[boEnsureCapacity] ' + (e && e.message ? e.message : e));
+  }
+}
+
+// Plain white / normal weight on every empty row below the last data row.
+function boResetEmptyFormat_(sh) {
+  try {
+    var first = sh.getLastRow() + 1;
+    var count = sh.getMaxRows() - first + 1;
+    if (count < 1) return;
+    sh.getRange(first, 1, count, sh.getMaxColumns())
+      .setBackground(null)
+      .setFontWeight('normal');
+  } catch (e) {
+    Logger.log('[boResetEmptyFormat] ' + (e && e.message ? e.message : e));
+  }
+}
+
+// Called once at the end of each sync pass: clean empty rows of touched tabs.
+function boFinalizeTouchedTabs_() {
+  var names = Object.keys(BO_TOUCHED_);
+  BO_TOUCHED_ = {};
+  if (names.length === 0) return;
+  var ss;
+  try { ss = boOpenSS_(); } catch (e) { return; }
+  for (var i = 0; i < names.length; i++) {
+    var sh = ss.getSheetByName(names[i]);
+    if (sh) boResetEmptyFormat_(sh);
+  }
+}
+
+/**
+ * ONE-TIME (run manually): for the three Batch Operator tabs, remove the yellow
+ * from all empty rows below the data and add a buffer of spare rows. Touches
+ * ONLY empty rows; real data rows and yellow "Batch Total" rows are unchanged.
+ */
+function cleanBatchOpEmptyRows() {
+  var ss;
+  try { ss = boOpenSS_(); }
+  catch (e) { Logger.log('[cleanBatchOpEmptyRows] Fail-closed: ' + e.message); return; }
+  var tabs = [BO_TAB.JOBCARD, BO_TAB.TRACE, BO_TAB.CONSUMPTION];
+  for (var i = 0; i < tabs.length; i++) {
+    var sh = ss.getSheetByName(tabs[i]);
+    if (!sh) continue;
+    var spare = sh.getMaxRows() - sh.getLastRow();
+    if (spare < BO_ONE_TIME_BUFFER) {
+      sh.insertRowsAfter(sh.getMaxRows(), BO_ONE_TIME_BUFFER - spare);
+    }
+    boResetEmptyFormat_(sh);
+    Logger.log('[cleanBatchOpEmptyRows] ' + tabs[i] + ': lastRow=' + sh.getLastRow()
+      + ', maxRows=' + sh.getMaxRows());
+  }
 }
 
 // Bold + light fill on every "…|TOTAL" row of this job card; normal on the rest.

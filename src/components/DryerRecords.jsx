@@ -336,6 +336,13 @@ function useRecordWithHistory(record) {
   return merged
 }
 
+// True when the record was saved with Startup / Packed Production split by bag size.
+const PROD_SPLIT_KEYS = ['startup_25', 'startup_50', 'packed_production_25', 'packed_production_50']
+function hasProdSplit(record) {
+  return PROD_SPLIT_KEYS.some(k =>
+    [record[`${k}_bags`], record[`${k}_qty`], record[k]].some(v => v !== null && v !== undefined && v !== ''))
+}
+
 function RecordDetail({ record: savedRecord, onBack }) {
   const record = useRecordWithHistory(savedRecord)
   const dryerLabel  = record.dryer_type === 'new' ? 'New Dryer' : 'Old Dryer'
@@ -456,8 +463,19 @@ function RecordDetail({ record: savedRecord, onBack }) {
             {[
               ['Fine Powder', 'fine_powder'],
               ['Crust (Papadi)', 'crust_papadi'],
-              ['Startup', 'startup'],
-              ['Packed Production', 'packed_production'],
+              // Records saved with the bag-size split show the four split rows;
+              // older records (no split saved) keep the single Startup / Packed rows.
+              ...(hasProdSplit(record)
+                ? [
+                    ['Startup – 25 kg', 'startup_25'],
+                    ['Startup – 50/1000 kg', 'startup_50'],
+                    ['Packed Production – 25 kg', 'packed_production_25'],
+                    ['Packed Production – 50/1000 kg', 'packed_production_50'],
+                  ]
+                : [
+                    ['Startup', 'startup'],
+                    ['Packed Production', 'packed_production'],
+                  ]),
             ].map(([label, key]) => (
               <div className="dr-prod-row" key={key}>
                 <span className="dr-prod-name">{label}</span>
@@ -547,7 +565,7 @@ export default function DryerRecords() {
     try {
       const { data, error: err } = await supabase
         .from('dryer_logs')
-        .select('id, created_at, dryer_type, date, operator, incharge, batch_no, total_production, fine_powder_bags, fine_powder_qty, fine_powder, crust_papadi_bags, crust_papadi_qty, crust_papadi, startup_bags, startup_qty, startup, packed_production_bags, packed_production_qty, packed_production, id_blower_dp, id_blower_mr, fd_blower_dp, fd_blower_mr, chamber_dp, chamber_mr, fbd_pct_dp, fbd_pct_mr, calibration_due, calibration_sensors, log_rows')
+        .select('id, created_at, dryer_type, date, operator, incharge, batch_no, total_production, fine_powder_bags, fine_powder_qty, fine_powder, crust_papadi_bags, crust_papadi_qty, crust_papadi, startup_bags, startup_qty, startup, packed_production_bags, packed_production_qty, packed_production, startup_25_bags, startup_25_qty, startup_25, startup_50_bags, startup_50_qty, startup_50, packed_production_25_bags, packed_production_25_qty, packed_production_25, packed_production_50_bags, packed_production_50_qty, packed_production_50, id_blower_dp, id_blower_mr, fd_blower_dp, fd_blower_mr, chamber_dp, chamber_mr, fbd_pct_dp, fbd_pct_mr, calibration_due, calibration_sensors, log_rows')
         .order('created_at', { ascending: false })
         .limit(500)
       if (err) throw err

@@ -2041,9 +2041,24 @@ var DRYER_V2_FORM_COLS = [
   ['crust_papadi_bags',      'Crust (Papadi) - No. of Bags'],
   ['crust_papadi_qty',       'Crust (Papadi) - Quantity'],
   ['crust_papadi',           'Crust (Papadi) (kg)'],
+  // Startup / Packed Production split by bag size (auto-filled on the website
+  // from the hourly log). The combined Startup / Packed columns that follow
+  // keep the total of both sizes. Added by addDryerProductionBagSizeColumns().
+  ['startup_25_bags',        'Startup 25kg - No. of Bags'],
+  ['startup_25_qty',         'Startup 25kg - Quantity'],
+  ['startup_25',             'Startup 25kg (kg)'],
+  ['startup_50_bags',        'Startup 50/1000kg - No. of Bags'],
+  ['startup_50_qty',         'Startup 50/1000kg - Quantity'],
+  ['startup_50',             'Startup 50/1000kg (kg)'],
   ['startup_bags',           'Startup - No. of Bags'],
   ['startup_qty',            'Startup - Quantity'],
   ['startup',                'Startup (kg)'],
+  ['packed_production_25_bags', 'Packed Production 25kg - No. of Bags'],
+  ['packed_production_25_qty',  'Packed Production 25kg - Quantity'],
+  ['packed_production_25',      'Packed Production 25kg (kg)'],
+  ['packed_production_50_bags', 'Packed Production 50/1000kg - No. of Bags'],
+  ['packed_production_50_qty',  'Packed Production 50/1000kg - Quantity'],
+  ['packed_production_50',      'Packed Production 50/1000kg (kg)'],
   ['packed_production_bags', 'Packed Production - No. of Bags'],
   ['packed_production_qty',  'Packed Production - Quantity'],
   ['packed_production',      'Packed Production (kg)'],
@@ -2429,6 +2444,75 @@ function addDryerProductionBagsQtyColumns() {
   }
   Logger.log('[addDryerProductionBagsQtyColumns] Done. Existing data preserved; '
     + 'No. of Bags + Quantity columns added for all four production parts.');
+}
+
+/**
+ * ONE-SHOT, NON-DESTRUCTIVE: add the Startup / Packed Production bag-size
+ * columns (25kg and 50/1000kg: No. of Bags, Quantity, (kg)) to the EXISTING
+ * "New Dryer – Form" / "Old Dryer – Form" tabs WITHOUT clearing any data.
+ * The six Startup columns go immediately BEFORE "Startup - No. of Bags", the
+ * six Packed Production columns immediately BEFORE "Packed Production - No. of
+ * Bags" — matching DRYER_V2_FORM_COLS so the form writer stays aligned.
+ * insertColumnBefore shifts existing cells (and the hidden key column) right,
+ * so no value is lost or misaligned. Idempotent: a column already present is
+ * skipped. Existing rows show blank in the new columns.
+ * RUN ONCE from the Apps Script editor BEFORE the website change goes live,
+ * otherwise new bottom-form rows are written in the wrong columns.
+ */
+function addDryerProductionBagSizeColumns() {
+  var cfg;
+  try {
+    cfg = getConfig_();
+  } catch (e) {
+    Logger.log('[addDryerProductionBagSizeColumns] Fail-closed: ' + e.message);
+    return;
+  }
+  var dryerSS = SpreadsheetApp.openById(cfg.SPREADSHEET_ID_DRYER);
+  var types = ['new', 'old'];
+  // [anchor label (insert before it), new labels left → right]
+  var groups = [
+    ['Startup - No. of Bags', [
+      'Startup 25kg - No. of Bags', 'Startup 25kg - Quantity', 'Startup 25kg (kg)',
+      'Startup 50/1000kg - No. of Bags', 'Startup 50/1000kg - Quantity', 'Startup 50/1000kg (kg)'
+    ]],
+    ['Packed Production - No. of Bags', [
+      'Packed Production 25kg - No. of Bags', 'Packed Production 25kg - Quantity', 'Packed Production 25kg (kg)',
+      'Packed Production 50/1000kg - No. of Bags', 'Packed Production 50/1000kg - Quantity', 'Packed Production 50/1000kg (kg)'
+    ]]
+  ];
+
+  for (var i = 0; i < types.length; i++) {
+    var tabName = TAB.DRYER_V2_FORM[types[i]];
+    var sh = dryerSS.getSheetByName(tabName);
+    if (!sh) { Logger.log('[addDryerProductionBagSizeColumns] Tab missing (skip): ' + tabName); continue; }
+
+    for (var g = 0; g < groups.length; g++) {
+      var anchor = groups[g][0];
+      var labels = groups[g][1];
+      for (var n = 0; n < labels.length; n++) {
+        // Re-read the header each time: earlier insertions shift columns.
+        var lastCol = Math.max(sh.getLastColumn(), 1);
+        var hdr = sh.getRange(1, 1, 1, lastCol).getValues()[0];
+        if (hdr.indexOf(labels[n]) !== -1) {
+          Logger.log('[addDryerProductionBagSizeColumns] "' + labels[n] + '" already present: ' + tabName);
+          continue;
+        }
+        var anchorIdx = hdr.indexOf(anchor);   // 0-based
+        if (anchorIdx === -1) {
+          Logger.log('[addDryerProductionBagSizeColumns] No "' + anchor + '" on ' + tabName
+            + ' — "' + labels[n] + '" skipped.');
+          continue;
+        }
+        // Inserting before the anchor keeps the labels in left → right order.
+        sh.insertColumnBefore(anchorIdx + 1);
+        sh.getRange(1, anchorIdx + 1).setValue(labels[n]);
+        Logger.log('[addDryerProductionBagSizeColumns] Inserted "' + labels[n] + '" before "' + anchor + '" on ' + tabName);
+      }
+    }
+
+    formatQcTab_(sh);   // re-apply widths/wrap/centering/hidden-key
+  }
+  Logger.log('[addDryerProductionBagSizeColumns] Done. Existing data preserved; 12 bag-size columns added.');
 }
 
 /**

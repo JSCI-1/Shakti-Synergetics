@@ -367,3 +367,72 @@
   font-weight: 700;
   cursor: help;
 }
+
+/* -- Three record blocks (Dryer / Quality Control / Batch Operator) ------ */
+.pa-block { margin-bottom: 26px; }
+.pa-block-title {
+  margin: 0 0 12px;
+  padding: 10px 16px;
+  font-size: 17px;
+  font-weight: 800;
+  color: #2a2a2a;
+  background: #fff;
+  border: 1px solid #e7e1d8;
+  border-left: 5px solid #8a6d3b;
+  border-radius: 8px;
+  letter-spacing: -0.1px;
+}
+.pa-block-dryer .pa-block-title { border-left-color: #b85c2c; }
+.pa-block-qc .pa-block-title { border-left-color: #2e7d5b; }
+.pa-block-bo .pa-block-title { border-left-color: #6a4c93; }
+
+/* -- Batch Operator live cards ------------------------------------------ */
+.pa-group-bo .pa-group-header { background: #6a4c93; }
+.pa-bo-section { padding: 10px 14px 14px; border-top: 1px solid #eee7dc; }
+.pa-bo-section-title {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-bottom: 8px; font-size: 14px; font-weight: 800; color: #3a3a3a;
+}
+.pa-bo-fields {
+  display: flex; flex-wrap: wrap; gap: 6px 18px;
+  margin: 6px 0 10px; font-size: 13px; color: #444;
+}
+.pa-bo-batch { margin-bottom: 12px; }
+.pa-bo-batch-head {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px;
+  padding: 6px 10px; margin-bottom: 4px;
+  font-size: 13px; background: #f4f1ec; border-radius: 6px;
+}
+.pa-bo-table td, .pa-bo-table th { text-align: center; vertical-align: middle; }
+.pa-bo-total-row td { font-weight: 800; background: #fff2cc !important; }
+.pa-bo-tag {
+  padding: 2px 8px; font-size: 11px; font-weight: 700;
+  border-radius: 10px; white-space: nowrap;
+}
+.pa-bo-tag-draft { color: #8a5a00; background: #fff1d6; }
+.pa-bo-tag-saved { color: #1b5e20; background: #e3f4e5; }
+
+/* -- Clickable block headings ------------------------------------------- */
+.pa-block-title { padding: 0; }
+.pa-block-toggle {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 10px 16px; font: inherit; color: inherit; text-align: left;
+  background: none; border: 0; cursor: pointer;
+}
+.pa-block-toggle:hover { background: #faf7f2; border-radius: 8px; }
+.pa-block-caret { font-size: 12px; color: #777; width: 14px; }
+.pa-block-name { flex: 1; }
+.pa-block-count {
+  min-width: 22px; padding: 1px 8px; font-size: 12px; font-weight: 700;
+  text-align: center; color: #fff; background: #8a6d3b; border-radius: 10px;
+}
+.pa-block-hint { font-size: 12px; font-weight: 600; color: #888; }
+
+/* -- Collapsible Batch Operator sections / batch tables ------------------ */
+.pa-bo-toggle {
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+  border: 0; background: none; width: 100%;
+}
+.pa-bo-batch-head.pa-bo-toggle { background: #f4f1ec; border-radius: 6px; }
+.pa-bo-toggle:hover { background: #faf7f2; }
+.pa-bo-caret { font-size: 12px; color: #777; width: 14px; display: inline-block; }

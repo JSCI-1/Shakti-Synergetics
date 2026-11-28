@@ -3,8 +3,8 @@
  *
  * Two modes:
  *   1. Normal call  { date, dryer_type, operator, incharge, rows, ... }
- *      → build a CSV report (hourly log + blower + production + calibration)
- *      → send a short email with the CSV attached
+ *      → build an Excel (.xlsx) report (hourly log + blower + production + calibration)
+ *      → send a short email with the .xlsx attached
  *      → on failure → write to email_queue for retry
  *   2. Retry call   { _retry: true }
  *      → pick up pending rows from email_queue, resend (up to 3 attempts)
@@ -14,6 +14,7 @@
  */
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import XLSX from 'npm:xlsx-js-style@1.2.0'
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -80,14 +81,6 @@ function adminClient() {
   return createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'))
 }
 
-// CSV field escaper — wraps in quotes if it contains comma, quote or newline.
-function csv(val: unknown): string {
-  const s = v(val)
-  if (s === '') return ''
-  if (/[",\n\r]/.test(s)) return `"${s.replace(/"/g, '""')}"`
-  return s
-}
-
 // Render the maintenance object into a readable cell.
 function renderMaint(m: unknown): string {
   if (!m || typeof m !== 'object') return ''
@@ -108,9 +101,51 @@ function renderMaint(m: unknown): string {
   return parts.join(' | ')
 }
 
-// ── Build the CSV report ──────────────────────────────────────────────────────
+// ── Build the Excel (.xlsx) report ────────────────────────────────────────────
+//
+// The report is first laid out as a grid of cells (same content and layout as
+// the old CSV), then written as an .xlsx so every column is sized to its
+// longest text, headers are styled and total rows are highlighted.
 
-function buildCsv(payload: Record<string, unknown>): string {
+type StyleKey = 'title' | 'meta' | 'section' | 'header' | 'cell' | 'label' | 'caution' | 'total' | 'grand'
+type Cell = { v: string | number; s?: StyleKey; noWidth?: boolean }
+
+// Numeric text → number (so Excel can sum / sort it); everything else stays text.
+const cell = (val: unknown, s?: StyleKey): Cell => {
+  const str = v(val)
+  const isNum = /^-?\d+(\.\d+)?$/.test(str.trim()) && str.trim().length < 16
+  return { v: isNum ? Number(str) : str, s }
+}
+
+// ── Edit history helpers (same text the website shows) ──────────────────────
+function fmtIstTs(iso: unknown): string {
+  if (typeof iso !== 'string' || !iso) return ''
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return ''
+  return d.toLocaleTimeString('en-IN', {
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true, timeZone: 'Asia/Kolkata',
+  })
+}
+type TsEntry = { ts?: string; type?: string; v?: unknown }
+const byTsOldestFirst = (arr: TsEntry[]) =>
+  arr.slice().sort((a, b) => String(a?.ts ?? '').localeCompare(String(b?.ts ?? '')))
+
+// Timestamp column: "Original: <time> / Edited: <time> / …" (website trail).
+function eventsTrail(events: unknown, fallback: string): string {
+  const arr = Array.isArray(events) ? events as TsEntry[] : []
+  if (!arr.length) return fallback ? `Original: ${fallback}` : ''
+  return byTsOldestFirst(arr).map(e => `${e?.type === 'edit' ? 'Edited' : 'Original'}: ${fmtIstTs(e?.ts)}`).join(' / ')
+}
+
+function histValue(field: string, val: unknown): string {
+  if (field === 'maintenance') {
+    const m = (val && typeof val === 'object') ? val as Record<string, string> : {}
+    const picks = Object.keys(MAINT_LABELS).filter(k => m[k]).map(k => MAINT_LABELS[k])
+    return picks.length ? picks.join(', ') : '(none)'
+  }
+  return v(val) === '' ? '—' : v(val)
+}
+function buildGrid(payload: Record<string, unknown>): { grid: Cell[][]; merges: { s: { r: number; c: number }; e: { r: number; c: number } }[] } {
   const date       = v(payload.date)
   const dryerType  = String(payload.dryer_type ?? '')
   const dryerLabel = dryerType === 'new' ? 'New Dryer' : 'Old Dryer'
@@ -118,53 +153,71 @@ function buildCsv(payload: Record<string, unknown>): string {
   const incharge   = v(payload.incharge)
   const rows       = Array.isArray(payload.rows) ? payload.rows : []
 
-  const lines: string[] = []
+  const width = 1 + HOURLY_COLS.length + 2      // Time + hourly cols + Maintenance, Timestamp
+  const grid: Cell[][] = []
+  const merges: { s: { r: number; c: number }; e: { r: number; c: number } }[] = []
+  const blank = () => grid.push([])
+  // Value that may run into the empty cells to its right (does not size the column).
+  const free = (val: unknown): Cell => ({ v: v(val), noWidth: true })
 
   // ── Title + meta ──
-  lines.push('JAISHIL SULPHUR & CHEMICAL INDUSTRIES - DRYER LOG')
-  lines.push('')
-  lines.push(['Date', csv(date), '', 'Dryer', csv(dryerLabel), '', 'Operator', csv(operator), '', 'Incharge', csv(incharge)].join(','))
-  lines.push('')
+  grid.push([{ v: 'JAISHIL SULPHUR & CHEMICAL INDUSTRIES - DRYER LOG', s: 'title', noWidth: true }])
+  merges.push({ s: { r: 0, c: 0 }, e: { r: 0, c: width - 1 } })
+  blank()
+  grid.push([
+    cell('Date', 'meta'), free(date), cell(''), cell('Dryer', 'meta'), free(dryerLabel), cell(''),
+    cell('Operator', 'meta'), free(operator), cell(''), cell('Incharge', 'meta'), free(incharge),
+  ])
+  blank()
 
-  // ── Hourly log table (22 columns) ──
-  lines.push('HOURLY LOG TABLE')
-  const header = ['Time', ...HOURLY_COLS.map(c => c.label), 'Maintenance', 'Timestamp']
-  lines.push(header.map(csv).join(','))
+  // ── Hourly log table ──
+  grid.push([{ v: 'HOURLY LOG TABLE', s: 'section', noWidth: true }])
+  grid.push(['Time', ...HOURLY_COLS.map(c => c.label), 'Maintenance', 'Timestamp'].map(h => cell(h, 'header')))
 
   TIME_SLOTS.forEach((slot, idx) => {
     const row      = (rows[idx] && typeof rows[idx] === 'object') ? rows[idx] as Record<string, unknown> : {}
     const cautions = (row.__cautions && typeof row.__cautions === 'object') ? row.__cautions as Record<string, string> : {}
-    const cells: string[] = [csv(slot)]
+    const cells: Cell[] = [cell(slot, 'label')]
     HOURLY_COLS.forEach(col => {
-      let val = v(row[col.key])
+      const val = v(row[col.key])
       if (RANGE_FIELDS.has(col.key) && cautions[col.key] && val !== '') {
-        val = `${val} (${cautions[col.key] === 'high' ? 'EXCEEDS LIMIT' : 'BELOW LIMIT'})`
+        cells.push(cell(`${val} (${cautions[col.key] === 'high' ? 'EXCEEDS LIMIT' : 'BELOW LIMIT'})`, 'caution'))
+      } else {
+        cells.push(cell(val, 'cell'))
       }
-      cells.push(csv(val))
     })
-    cells.push(csv(renderMaint(row.maintenance)))
-    cells.push(csv(row.timestamp))
-    lines.push(cells.join(','))
+    cells.push(cell(renderMaint(row.maintenance), 'cell'))
+    cells.push(cell(eventsTrail(row.__events, v(row.timestamp)), 'cell'))
+    grid.push(cells)
   })
 
-  // Totals of the hourly table (all 24 hours) — one row per total, right after
-  // the table: "<field name>,<value>". Total No. of Bags(50) / (1000) appear
-  // only when that bag size was entered in some hour.
-  const totalRows: [string, string][] = [
-    ['Total No. of Bags(25)', v(payload.bags_per_hr_total)],
-    ['Total No. of Bags', v(payload.bags_per_hr_50_total)],
-  ]
-  if (v(payload.bags_50_wt_total) !== '')   totalRows.push(['Total No. of Bags(50)', v(payload.bags_50_wt_total)])
-  if (v(payload.bags_1000_wt_total) !== '') totalRows.push(['Total No. of Bags(1000)', v(payload.bags_1000_wt_total)])
-  totalRows.push(['Total Kg./Hour Production / कुल किग्रा/घंटा', v(payload.kg_per_hr_total)])
-  if (totalRows.some(([, val]) => val !== '')) {
-    lines.push('')
-    lines.push(csv('TOTALS (ALL 24 HOURS)'))
-    totalRows.forEach(([name, val]) => lines.push([csv(name), csv(val)].join(',')))
-  }
+  // Totals footer — one row per total, directly under the table. The name is
+  // in the first columns and the VALUE sits under the column it is summed
+  // from (Bags/Hr (25), Bags/Hr (50/1000), Kg/Hr). A missing total shows "—".
+  const dash = (x: unknown) => (v(x) === '' ? '—' : v(x))
+  const colOf = (key: string) => 1 + HOURLY_COLS.findIndex(c => c.key === key)  // +1 for Time
+  const c25 = colOf('bags_per_hr'), c50 = colOf('bags_per_hr_50'), cKg = colOf('kg_per_hr')
 
-  lines.push('')
-  lines.push('')
+  const totals: [string, number, string][] = [
+    ['Total No. of Bags(25)', c25, dash(payload.bags_per_hr_total)],
+  ]
+  // (No combined "Total No. of Bags" row for the 50/1000 column — only the
+  // per-size (50) / (1000) totals, when those sizes were used.)
+  if (v(payload.bags_50_wt_total) !== '')   totals.push(['Total No. of Bags(50)', c50, v(payload.bags_50_wt_total)])
+  if (v(payload.bags_1000_wt_total) !== '') totals.push(['Total No. of Bags(1000)', c50, v(payload.bags_1000_wt_total)])
+  totals.push(['Total Kg./Hour Production / कुल किग्रा/घंटा', cKg, dash(payload.kg_per_hr_total)])
+
+  totals.forEach(([name, col, value]) => {
+    const r = grid.length
+    const cells: Cell[] = Array.from({ length: width }, () => cell('', 'cell'))
+    cells[0] = { v: name, s: 'total', noWidth: true }
+    for (let i = 1; i < c25; i++) cells[i] = cell('', 'total')
+    merges.push({ s: { r, c: 0 }, e: { r, c: c25 - 1 } })
+    cells[col] = cell(value, 'total')
+    grid.push(cells)
+  })
+  blank()
+  blank()
 
   // ── Side-by-side summary tables: Blower | Production | Calibration ──
   const blowers = [
@@ -173,14 +226,31 @@ function buildCsv(payload: Record<string, unknown>): string {
     { label: 'IFBD',      dp: v(payload.ifbd_dp),       mr: v(payload.ifbd_mr)      },
     { label: 'FBD %',     dp: v(payload.fbd_pct_dp),    mr: v(payload.fbd_pct_mr)   },
   ]
-  // Production summary mirrors the website: per part No. of Bags, Quantity (kg)
-  // and Total (kg). Older submissions carry the total only (bags/qty blank).
+  // Startup / Packed Production are split by bag size (25 kg, 50/1000 kg) like
+  // the website; submissions from before that change keep the single rows.
+  const part = (label: string, key: string) => ({
+    label,
+    bags:  v(payload[`${key}_bags`]),
+    qty:   v(payload[`${key}_qty`]),
+    total: v(payload[key]),
+  })
+  const SPLIT_KEYS = ['startup_25', 'startup_50', 'packed_production_25', 'packed_production_50']
+  const hasSplit = SPLIT_KEYS.some(k =>
+    v(payload[`${k}_bags`]) !== '' || v(payload[`${k}_qty`]) !== '' || v(payload[k]) !== '')
   const prod = [
-    { label: 'Fine Powder',       bags: v(payload.fine_powder_bags),       qty: v(payload.fine_powder_qty),       total: v(payload.fine_powder) },
-    { label: 'Crust / Papadi',    bags: v(payload.crust_papadi_bags),      qty: v(payload.crust_papadi_qty),      total: v(payload.crust_papadi) },
-    { label: 'Startup',           bags: v(payload.startup_bags),           qty: v(payload.startup_qty),           total: v(payload.startup) },
-    { label: 'Packed Production', bags: v(payload.packed_production_bags), qty: v(payload.packed_production_qty), total: v(payload.packed_production) },
-    { label: 'Total Production',  bags: '', qty: '', total: v(payload.total_production) },
+    part('Fine Powder', 'fine_powder'),
+    part('Crust / Papadi', 'crust_papadi'),
+    ...(hasSplit
+      ? [
+          part('Startup – 25 kg', 'startup_25'),
+          part('Startup – 50/1000 kg', 'startup_50'),
+          part('Packed Production – 25 kg', 'packed_production_25'),
+          part('Packed Production – 50/1000 kg', 'packed_production_50'),
+        ]
+      : [
+          part('Startup', 'startup'),
+          part('Packed Production', 'packed_production'),
+        ]),
   ]
   const cal = CAL_SENSORS.map(s => ({
     label: s.label,
@@ -189,43 +259,187 @@ function buildCsv(payload: Record<string, unknown>): string {
   }))
   const calDue = v(payload.calibration_due)
 
-  // Section header row (blank column between each block)
-  lines.push(['BLOWER READINGS', '', '', '', 'PRODUCTION SUMMARY', '', '', '', '', 'CALIBRATION'].map(csv).join(','))
-  // Column header row
-  lines.push(['Blower', 'DP', 'MR', '', 'Item', 'No. of Bags', 'Quantity (kg)', 'Total (kg)', '', 'Sensor', 'Temp', 'Value'].map(csv).join(','))
+  const sec = (t: string): Cell => ({ v: t, s: 'section', noWidth: true })
+  grid.push([sec('BLOWER READINGS'), cell(''), cell(''), cell(''), sec('PRODUCTION SUMMARY'), cell(''), cell(''), cell(''), cell(''), sec('CALIBRATION')])
+  grid.push([
+    cell('Blower', 'header'), cell('DP', 'header'), cell('MR', 'header'), cell(''),
+    cell('Item', 'header'), cell('No. of Bags', 'header'), cell('Quantity (kg)', 'header'), cell('Total (kg)', 'header'), cell(''),
+    cell('Sensor', 'header'), cell('Temp', 'header'), cell('Value', 'header'),
+  ])
 
-  // Build up to the tallest block (6 rows: 5 sensors + cal due; prod has 5; blower 4)
-  const maxLen = 6
+  // Rows down to the tallest block (production + its Total row, or calibration's 6).
+  const maxLen = Math.max(6, prod.length + 1)
   for (let i = 0; i < maxLen; i++) {
     const b = blowers[i]
     const p = prod[i]
     const c = cal[i]
-    const row: string[] = []
-    // Blower (3 cols)
-    row.push(csv(b ? b.label : ''), csv(b ? b.dp : ''), csv(b ? b.mr : ''))
-    row.push('') // gap
-    // Production (4 cols)
-    row.push(csv(p ? p.label : ''), csv(p ? p.bags : ''), csv(p ? p.qty : ''), csv(p ? p.total : ''))
-    row.push('') // gap
-    // Calibration (3 cols) — rows 0..4 are sensors, row 5 is Cal Due
-    if (c) {
-      row.push(csv(c.label), csv(c.temp), csv(c.sens))
-    } else if (i === 5) {
-      row.push(csv('Cal. Due'), csv(calDue), '')
+    const row: Cell[] = []
+    if (b) row.push(cell(b.label, 'label'), cell(b.dp, 'cell'), cell(b.mr, 'cell'))
+    else   row.push(cell(''), cell(''), cell(''))
+    row.push(cell(''))
+    if (p) {
+      row.push(cell(p.label, 'label'), cell(p.bags, 'cell'), cell(p.qty, 'cell'), cell(p.total, 'cell'))
+    } else if (i === prod.length) {
+      row.push(cell('Total Production', 'grand'), cell('', 'grand'), cell('', 'grand'), cell(v(payload.total_production), 'grand'))
     } else {
-      row.push('', '', '')
+      row.push(cell(''), cell(''), cell(''), cell(''))
     }
-    lines.push(row.join(','))
+    row.push(cell(''))
+    if (c)           row.push(cell(c.label, 'label'), cell(c.temp, 'cell'), cell(c.sens, 'cell'))
+    else if (i === 5) row.push(cell('Cal. Due', 'label'), cell(calDue, 'cell'), cell('', 'cell'))
+    grid.push(row)
   }
 
-  lines.push('')
-  const savedAt = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true })
-  lines.push(`Saved at,${csv(savedAt)} IST`)
+  // ── Edit history: every hourly field that was changed after its first save,
+  // with the previous values and times — the same as shown under the field on
+  // the website. Only written when something was edited.
+  const LABEL: Record<string, string> = Object.fromEntries(HOURLY_COLS.map(c => [c.key, c.label]))
+  LABEL.maintenance = 'Maintenance'
+  const edits: { slot: string; field: string; now: string; at: string; prev: string }[] = []
+  TIME_SLOTS.forEach((slot, idx) => {
+    const row = (rows[idx] && typeof rows[idx] === 'object') ? rows[idx] as Record<string, unknown> : {}
+    const hist = (row.__hist && typeof row.__hist === 'object' && !Array.isArray(row.__hist))
+      ? row.__hist as Record<string, TsEntry[]> : {}
+    Object.keys(LABEL).forEach(field => {
+      const arr = Array.isArray(hist[field]) ? hist[field] : []
+      if (arr.length < 2) return
+      const last = arr[arr.length - 1]
+      const previous = arr.slice(0, -1).reverse()
+        .map(e => `${histValue(field, e?.v)} (${fmtIstTs(e?.ts)})`).join('; ')
+      edits.push({ slot, field: LABEL[field], now: histValue(field, last?.v), at: fmtIstTs(last?.ts), prev: previous })
+    })
+  })
+  if (edits.length) {
+    blank()
+    grid.push([{ v: 'EDIT HISTORY (changed after first save)', s: 'section', noWidth: true }])
+    // Merged blocks so this section never widens the hourly-table columns.
+    const blocks: [string, number, number][] = [['Time', 0, 0], ['Field', 1, 3], ['Value now', 4, 5], ['Edited at', 6, 8], ['Previous values (time)', 9, width - 1]]
+    const pushRow = (vals: string[], s: StyleKey) => {
+      const r = grid.length
+      const cells: Cell[] = Array.from({ length: width }, () => ({ v: '', s, noWidth: true }))
+      blocks.forEach(([, a, b], i) => {
+        cells[a] = { v: vals[i], s, noWidth: true }
+        if (b > a) merges.push({ s: { r, c: a }, e: { r, c: b } })
+      })
+      grid.push(cells)
+    }
+    pushRow(blocks.map(b => b[0]), 'header')
+    edits.forEach(e => pushRow([e.slot, e.field, e.now, e.at, e.prev], 'cell'))
+  }
+  blank()
+  // Time the log sheet was saved (sent by the website); a retry keeps the original time.
+  const savedIso = v(payload.saved_at)
+  const savedAt = (savedIso ? new Date(savedIso) : new Date()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true })
+  grid.push([cell('Saved at', 'meta'), free(`${savedAt} IST`)])
 
-  // Leading UTF-8 BOM: without it Excel opens the file as ANSI and garbles Hindi.
-  return '\uFEFF' + lines.join('\r\n')
+  return { grid, merges }
 }
 
+// Plain black-and-white styling (no colours) so it prints cleanly.
+const THIN = { style: 'thin', color: { rgb: '000000' } }
+const BORDER = { top: THIN, bottom: THIN, left: THIN, right: THIN }
+const CENTER = { horizontal: 'center', vertical: 'center', wrapText: true }
+const FONT = { name: 'Calibri', sz: 10 }
+const STYLES: Record<StyleKey, Record<string, unknown>> = {
+  title:   { font: { ...FONT, bold: true, sz: 14 }, alignment: CENTER },
+  meta:    { font: { ...FONT, bold: true } },
+  section: { font: { ...FONT, bold: true, sz: 11 } },
+  header:  { font: { ...FONT, bold: true }, alignment: CENTER, border: BORDER },
+  cell:    { font: FONT, alignment: CENTER, border: BORDER },
+  label:   { font: { ...FONT, bold: true }, alignment: { vertical: 'center', wrapText: true }, border: BORDER },
+  caution: { font: { ...FONT, bold: true }, alignment: CENTER, border: BORDER },
+  total:   { font: { ...FONT, bold: true }, alignment: { horizontal: 'center', vertical: 'center' }, border: BORDER },
+  grand:   { font: { ...FONT, bold: true }, alignment: { vertical: 'center' }, border: BORDER },
+}
+// Width (in characters) a value needs on one line.
+function textWidth(val: string | number): number {
+  return String(val).split('\n').reduce((m, line) => Math.max(m, line.length), 0)
+}
+// Longest single word — a wrapped header only needs to fit its longest word.
+function wordWidth(val: string | number): number {
+  return String(val).split(/[\s\n]+/).reduce((m, w) => Math.max(m, w.length), 0)
+}
+
+const MAX_COL = 18   // long text (remarks, maintenance, labels) wraps instead of widening the column
+
+// Print setup the library cannot write: A4 landscape, fit all columns on one
+// page width (as many pages tall as needed). Injected into the sheet XML.
+function addPrintSetup(xlsxBytes: Uint8Array): string {
+  const CFB = XLSX.CFB
+  const zip = CFB.read(xlsxBytes, { type: 'array' })
+  const entry = CFB.find(zip, '/xl/worksheets/sheet1.xml')
+  if (!entry || !entry.content) throw new Error('xlsx: sheet1.xml not found')
+  {
+    let xml = new TextDecoder().decode(entry.content as Uint8Array)
+    const fit = '<pageSetUpPr fitToPage="1"/>'
+    if (/<sheetPr\b[^>]*\/>/.test(xml)) {
+      xml = xml.replace(/<sheetPr\b([^>]*)\/>/, `<sheetPr$1>${fit}</sheetPr>`)
+    } else if (/<sheetPr\b[^>]*>/.test(xml)) {
+      xml = xml.replace(/(<sheetPr\b[^>]*>)/, `$1${fit}`)
+    } else {
+      xml = xml.replace(/(<worksheet\b[^>]*>)/, `$1<sheetPr>${fit}</sheetPr>`)
+    }
+    const setup = '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/>'
+    xml = /<pageMargins\b[^>]*\/>/.test(xml)
+      ? xml.replace(/(<pageMargins\b[^>]*\/>)/, `$1${setup}`)
+      : xml.replace('</worksheet>', `${setup}</worksheet>`)
+    entry.content = new TextEncoder().encode(xml)
+  }
+  return CFB.write(zip, { type: 'base64', fileType: 'zip', compression: true }) as string
+}
+
+/** Build the report as an .xlsx file and return it base64-encoded. */
+function buildXlsxBase64(payload: Record<string, unknown>): string {
+  const { grid, merges } = buildGrid(payload)
+  // Unstyled blanks are left truly empty so neighbouring text can overflow.
+  const aoa = grid.map(r => r.map(c => (c.v === '' && !c.s ? null : c.v)))
+  const ws = XLSX.utils.aoa_to_sheet(aoa)
+
+  grid.forEach((r, ri) => r.forEach((c, ci) => {
+    if (!c.s) return
+    const ref = XLSX.utils.encode_cell({ r: ri, c: ci })
+    if (!ws[ref]) ws[ref] = { t: 's', v: '' }
+    ws[ref].s = STYLES[c.s]
+  }))
+
+  // Column widths: fit the data (headers wrap, so they only need their
+  // longest word); long text wraps at MAX_COL characters.
+  const nCols = grid.reduce((m, r) => Math.max(m, r.length), 0)
+  const widths = Array.from({ length: nCols }, () => 5)
+  grid.forEach(r => r.forEach((c, ci) => {
+    if (c.noWidth || c.v === '' || c.v === null) return
+    const need = c.s === 'header' ? wordWidth(c.v) : Math.min(MAX_COL, textWidth(c.v))
+    widths[ci] = Math.max(widths[ci], need + 1)
+  }))
+  ws['!cols'] = widths.map(wch => ({ wch }))
+  ws['!merges'] = merges
+
+  // Row heights for wrapped text (Excel does not grow rows by itself).
+  ws['!rows'] = grid.map((r, ri) => {
+    if (ri === 0) return { hpt: 22 }
+    let lines = 1
+    r.forEach((c, ci) => {
+      if (!c.s || c.noWidth || c.v === '' || c.v === null) return
+      const w = Math.max(1, widths[ci] - 1)
+      const n = c.s === 'header'
+        ? String(c.v).split(/\s+/).reduce((acc, word) => {
+            // greedy word wrap
+            const last = acc[acc.length - 1]
+            if (last.length && (last + ' ' + word).length > w) acc.push(word); else acc[acc.length - 1] = last ? last + ' ' + word : word
+            return acc
+          }, ['']).length
+        : Math.ceil(textWidth(c.v) / w)
+      lines = Math.max(lines, n)
+    })
+    return lines > 1 ? { hpt: 13.5 * lines } : {}
+  })
+  ws['!margins'] = { left: 0.25, right: 0.25, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 }
+
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, 'Dryer Log')
+  const bytes = XLSX.write(wb, { bookType: 'xlsx', type: 'array', compression: true }) as ArrayBuffer
+  return addPrintSetup(new Uint8Array(bytes))
+}
 // ── Google OAuth ──────────────────────────────────────────────────────────────
 
 async function getAccessToken(saJson: Record<string, string>, subject: string): Promise<string> {
@@ -272,7 +486,7 @@ function utf8ToB64(str: string): string {
   return btoa(binary)
 }
 
-// ── Send via Gmail API (with CSV attachment) ────────────────────────────────
+// ── Send via Gmail API (with Excel attachment) ────────────────────────────────
 
 async function sendEmail(payload: Record<string, unknown>): Promise<void> {
   const saB64  = env('GMAIL_SERVICE_ACCOUNT_KEYS_BASE64')
@@ -307,8 +521,8 @@ async function sendEmail(payload: Record<string, unknown>): Promise<void> {
   const incharge   = v(payload.incharge) || '—'
   const subject    = `Shakti Synergetics — Dryer Record | ${dryerLabel} | ${date}`
 
-  const csvContent = buildCsv(payload)
-  const csvFileName = `Dryer_Log_${dryerLabel.replace(/\s+/g, '')}_${date || 'report'}.csv`
+  const xlsxB64 = buildXlsxBase64(payload)
+  const xlsxFileName = `Dryer_Log_${dryerLabel.replace(/\s+/g, '')}_${date || 'report'}.xlsx`
 
   // Short HTML body
   const bodyHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"></head>
@@ -319,7 +533,7 @@ async function sendEmail(payload: Record<string, unknown>): Promise<void> {
     <tr><td style="padding:2px 12px 2px 0;color:#888;">Operator</td><td style="font-weight:600;">${operator}</td></tr>
     <tr><td style="padding:2px 12px 2px 0;color:#888;">Incharge</td><td style="font-weight:600;">${incharge}</td></tr>
   </table>
-  <p>The full dryer log report (hourly readings, blower readings, production summary and calibration) is attached as a spreadsheet (CSV) file.</p>
+  <p>The full dryer log report (hourly readings, blower readings, production summary and calibration) is attached as an Excel (.xlsx) file.</p>
   <p style="color:#999;font-size:11px;">Automated email from Shakti Synergetics — Dryer Log System. Do not reply.</p>
 </body></html>`
 
@@ -329,9 +543,8 @@ async function sendEmail(payload: Record<string, unknown>): Promise<void> {
   // RFC 2047 encode subject for unicode safety.
   const encodedSubject = `=?UTF-8?B?${utf8ToB64(subject)}?=`
 
-  // Build a multipart/mixed message: HTML body + CSV attachment.
+  // Build a multipart/mixed message: HTML body + Excel attachment.
   const boundary = `----=_Part_${Date.now()}`
-  const csvB64 = utf8ToB64(csvContent)
 
   const rawLines = [
     `From: Shakti Synergetics <${sender}>`,
@@ -348,11 +561,11 @@ async function sendEmail(payload: Record<string, unknown>): Promise<void> {
     utf8ToB64(bodyHtml),
     '',
     `--${boundary}`,
-    `Content-Type: text/csv; charset=UTF-8; name="${csvFileName}"`,
+    `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; name="${xlsxFileName}"`,
     'Content-Transfer-Encoding: base64',
-    `Content-Disposition: attachment; filename="${csvFileName}"`,
+    `Content-Disposition: attachment; filename="${xlsxFileName}"`,
     '',
-    csvB64,
+    xlsxB64.replace(/.{76}/g, '$&\r\n'),   // MIME: base64 in 76-char lines
     '',
     `--${boundary}--`,
   ]
@@ -370,7 +583,7 @@ async function sendEmail(payload: Record<string, unknown>): Promise<void> {
   )
   const data = await res.json() as { id?: string; error?: unknown }
   if (!res.ok) throw new Error(`Gmail API error: ${JSON.stringify(data)}`)
-  console.log('[send-dryer-email] Sent with CSV attachment. Message ID:', data.id)
+  console.log('[send-dryer-email] Sent with Excel attachment. Message ID:', data.id)
 }
 
 // ── Retry queue ─────────────────────────────────────────────────────────────

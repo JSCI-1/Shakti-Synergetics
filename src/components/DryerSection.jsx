@@ -129,12 +129,78 @@ const MAINTENANCE_OPTIONS = [
 // part's Total (kg) is bags × quantity and is stored under <key> itself
 // (fine_powder / crust_papadi / startup / packed_production), so everything
 // downstream that reads those four totals keeps working.
+//
+// Startup and Packed Production are split by bag size and AUTO-FILLED from the
+// hourly log (see computeAutoProduction): hours whose Batch No. contains
+// "startup" go to the Startup rows, all other hours to Packed Production.
+// No. of Bags is auto (read-only); Quantity is auto but the operator may change
+// it. The combined 'startup' / 'packed_production' totals (and their _bags)
+// are still kept up to date, so Total Production of the Day is unchanged.
 const PROD_PARTS = [
-  { key: 'fine_powder',       label: 'Fine Powder' },
-  { key: 'crust_papadi',      label: 'Crust (Papadi)' },
-  { key: 'startup',           label: 'Startup' },
-  { key: 'packed_production', label: 'Packed Production' },
+  { key: 'fine_powder',          label: 'Fine Powder' },
+  { key: 'crust_papadi',         label: 'Crust (Papadi)' },
+  { key: 'startup_25',           label: 'Startup – 25 kg',                auto: true },
+  { key: 'startup_50',           label: 'Startup – 50/1000 kg',           auto: true },
+  { key: 'packed_production_25', label: 'Packed Production – 25 kg',      auto: true },
+  { key: 'packed_production_50', label: 'Packed Production – 50/1000 kg', auto: true },
 ]
+const AUTO_PROD_KEYS = PROD_PARTS.filter(p => p.auto).map(p => p.key)
+
+// "startup" anywhere in Batch No., any case; "start up" / "start-up" also count.
+const STARTUP_RE = /start[\s-]*up/i
+function isStartupHour(row) {
+  return STARTUP_RE.test(String((row && row.batch_no) || ''))
+}
+
+// Most frequent bag size among the hours that have bags ('' when none).
+function mostCommonSize(sizes) {
+  const counts = {}
+  sizes.forEach(s => { counts[s] = (counts[s] || 0) + 1 })
+  let best = '', bestN = 0
+  Object.keys(counts).forEach(s => { if (counts[s] > bestN) { best = s; bestN = counts[s] } })
+  return best
+}
+
+// From the 24 hourly rows: for each auto part, the bag count (sum) and the
+// bag size (most common size entered in those hours). `mixed` = more than one
+// size was used (e.g. 50 and 1000 in the same day) — the operator should check
+// the Quantity.
+function computeAutoProduction(rows) {
+  const acc = {}
+  AUTO_PROD_KEYS.forEach(k => { acc[k] = { sum: 0, any: false, sizes: [] } })
+  ;(rows || []).forEach(r => {
+    if (!r) return
+    const group = isStartupHour(r) ? 'startup' : 'packed_production'
+    ;[['25', 'bags_per_hr', 'bag_size_wt'], ['50', 'bags_per_hr_50', 'bag_size_wt_50']].forEach(([size, bagsF, sizeF]) => {
+      const b = parseFloat(r[bagsF])
+      if (!Number.isFinite(b)) return
+      const a = acc[`${group}_${size}`]
+      a.sum += b
+      a.any = true
+      const s = parseFloat(r[sizeF])
+      if (Number.isFinite(s) && s > 0) a.sizes.push(String(s))
+    })
+  })
+  const out = {}
+  AUTO_PROD_KEYS.forEach(k => {
+    const a = acc[k]
+    let size = mostCommonSize(a.sizes)
+    if (!size && a.any && k.endsWith('_25')) size = '25'
+    out[k] = {
+      bags: a.any ? String(Math.round(a.sum * 1000) / 1000) : '',
+      size,
+      mixed: new Set(a.sizes).size > 1,
+    }
+  })
+  return out
+}
+
+// Sum of two part values as a string ('' when both are blank).
+function sumParts(a, b) {
+  const x = parseFloat(a), y = parseFloat(b)
+  if (!Number.isFinite(x) && !Number.isFinite(y)) return ''
+  return String(+((Number.isFinite(x) ? x : 0) + (Number.isFinite(y) ? y : 0)).toFixed(2))
+}
 
 // bags × quantity as a string for the form ('' unless BOTH are numbers).
 function computeProdPart(bags, qty) {
@@ -244,6 +310,12 @@ function emptyForm(dryerType) {
     crust_papadi_bags: '',      crust_papadi_qty: '',
     startup_bags: '',           startup_qty: '',
     packed_production_bags: '', packed_production_qty: '',
+    // Split by bag size, auto-filled from the hourly log (bags read-only,
+    // quantity editable; <key>_qty_manual = the operator changed the quantity).
+    startup_25_bags: '',           startup_25_qty: '',           startup_25: '',           startup_25_qty_manual: false,
+    startup_50_bags: '',           startup_50_qty: '',           startup_50: '',           startup_50_qty_manual: false,
+    packed_production_25_bags: '', packed_production_25_qty: '', packed_production_25: '', packed_production_25_qty_manual: false,
+    packed_production_50_bags: '', packed_production_50_qty: '', packed_production_50: '', packed_production_50_qty_manual: false,
     fine_powder: '',
     crust_papadi: '',
     startup: '',
@@ -587,10 +659,59 @@ function DryerForm({
       next[key] = computeProdPart(next[`${key}_bags`], next[`${key}_qty`])
       stamp(inputKey, p[inputKey], v)
       stamp(key, p[key], next[key])
+      // Auto part: a typed Quantity is the operator's own value (kept until
+      // cleared — clearing it brings the auto bag size back).
+      if (AUTO_PROD_KEYS.includes(key) && field === 'qty') {
+        next[`${key}_qty_manual`] = String(v ?? '').trim() !== ''
+      }
       next.__ts = nextTs
-      return next
+      return AUTO_PROD_KEYS.includes(key) ? applyAutoProd(next) : next
     })
   }
+
+  // Fill the Startup / Packed Production rows from the hourly log:
+  // No. of Bags = sum of the bags of the matching hours (always auto);
+  // Quantity = the bag size used, unless the operator changed it;
+  // Total = bags × quantity. Also keeps the combined startup /
+  // packed_production totals (+ _bags) that Total Production and the sheet use.
+  // Returns `p` itself when nothing changes (so no extra re-render / loop).
+  function applyAutoProd(p) {
+    const auto = computeAutoProduction(p.rows)
+    const next = { ...p }
+    const prevTs = p.__ts || {}
+    const nextTs = { ...prevTs }
+    let changed = false
+    const put = (k, v) => {
+      if ((next[k] ?? '') === v) return
+      const iso = stampTs(next[k], v, prevTs[k])
+      if (iso === undefined) delete nextTs[k]; else nextTs[k] = iso
+      next[k] = v
+      changed = true
+    }
+    AUTO_PROD_KEYS.forEach(k => {
+      put(`${k}_bags`, auto[k].bags)
+      if (!next[`${k}_qty_manual`]) put(`${k}_qty`, auto[k].size)
+      put(k, computeProdPart(next[`${k}_bags`], next[`${k}_qty`]))
+    })
+    ;['startup', 'packed_production'].forEach(g => {
+      put(g, sumParts(next[`${g}_25`], next[`${g}_50`]))
+      put(`${g}_bags`, sumParts(next[`${g}_25_bags`], next[`${g}_50_bags`]))
+      put(`${g}_qty`, '')   // one bag size no longer applies to the combined row
+    })
+    if (!changed) return p
+    next.__ts = nextTs
+    return next
+  }
+
+  // Re-run the auto-fill whenever the hourly Batch No. / bag columns change
+  // (typed here or merged in from another operator). Not once the log sheet
+  // for this date is saved (it is locked then).
+  const autoProd = computeAutoProduction(safeForm.rows)
+  const autoProdKey = JSON.stringify(autoProd)
+  useEffect(() => {
+    if (logAlreadySaved) return
+    setForm(p => applyAutoProd(p))
+  }, [autoProdKey, logAlreadySaved])   // eslint-disable-line react-hooks/exhaustive-deps
 
 
   const setRow = (i, field, val) => {
@@ -1631,6 +1752,13 @@ function DryerForm({
           packed_production_bags: numOrNull(form.packed_production_bags),
           packed_production_qty:  numOrNull(form.packed_production_qty),
           packed_production:      numOrNull(form.packed_production),
+          // Startup / Packed Production split by bag size (auto from the hourly log).
+          ...AUTO_PROD_KEYS.reduce((acc, k) => ({
+            ...acc,
+            [`${k}_bags`]: numOrNull(form[`${k}_bags`]),
+            [`${k}_qty`]:  numOrNull(form[`${k}_qty`]),
+            [k]:           numOrNull(form[k]),
+          }), {}),
 
           // Total Production of the Day = sum of the four parts (derived).
           total_production: computeTotalProduction(form),
@@ -1707,6 +1835,7 @@ function DryerForm({
             operator:          form.operator,
             incharge:          form.incharge,
             rows:              logRows,
+            saved_at:          new Date().toISOString(),
             // Blower readings
             id_blower_dp:      form.id_blower_dp,
             id_blower_mr:      form.id_blower_mr,
@@ -1729,6 +1858,12 @@ function DryerForm({
             packed_production_bags: form.packed_production_bags,
             packed_production_qty:  form.packed_production_qty,
             packed_production:      form.packed_production,
+            ...AUTO_PROD_KEYS.reduce((acc, k) => ({
+              ...acc,
+              [`${k}_bags`]: form[`${k}_bags`],
+              [`${k}_qty`]:  form[`${k}_qty`],
+              [k]:           form[k],
+            }), {}),
             total_production:  computeTotalProduction(form),
             kg_per_hr_total:   logTotals.kg,
             bags_per_hr_total:    logTotals.bags25,
@@ -3303,7 +3438,11 @@ function DryerForm({
                     placeholder="0"
                     aria-label={`${part.label} — No. of Bags`}
                     value={form[`${part.key}_bags`] ?? ''}
-                    onChange={e => setProd(part.key, 'bags', e.target.value)}
+                    readOnly={part.auto}
+                    tabIndex={part.auto ? -1 : undefined}
+                    title={part.auto ? 'Auto-filled from the hourly log (No. of Bag Per Hours)' : undefined}
+                    style={part.auto ? { background: '#f5f0ea' } : undefined}
+                    onChange={e => { if (!part.auto) setProd(part.key, 'bags', e.target.value) }}
                   />
                   <input
                     type="text"
@@ -3313,6 +3452,13 @@ function DryerForm({
                     placeholder="0"
                     aria-label={`${part.label} — Quantity (kg)`}
                     value={form[`${part.key}_qty`] ?? ''}
+                    title={part.auto
+                      ? (autoProd[part.key]?.mixed
+                        ? 'More than one bag size was used in these hours — please check the quantity'
+                        : 'Auto-filled bag size from the hourly log — you can change it')
+                      : undefined}
+                    style={part.auto && autoProd[part.key]?.mixed && !form[`${part.key}_qty_manual`]
+                      ? { borderColor: '#d9822b' } : undefined}
                     onChange={e => setProd(part.key, 'qty', e.target.value)}
                   />
                   <input
