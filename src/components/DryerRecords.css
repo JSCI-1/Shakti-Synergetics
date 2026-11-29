@@ -290,3 +290,17 @@
   font-weight: 700;
   margin-right: 4px;
 }
+
+/* Production Summary per-row captions (same rules as DryerSection.css, so the
+   records view is correct whichever stylesheet loads last). Phones only. */
+.dr-prod-cap { display: none; }
+@media (max-width: 640px) {
+  .dr-prod-cap {
+    display: block;
+    font-size: 10px;
+    line-height: 1.2;
+    color: #8a7f70;
+    text-align: center;
+    align-self: end;
+  }
+}

@@ -1850,13 +1850,25 @@ details[open] .dr-cal-summary::after {
   color: #f3dccb;
 }
 
+/* Per-row captions above the three boxes — phones only. */
+.dr-prod-cap { display: none; }
+
 @media (max-width: 640px) {
   .dr-prod-head { display: none; }
   .dr-prod-row {
     grid-template-columns: 1fr 1fr 1fr;
+    row-gap: 2px;
   }
   .dr-prod-name {
     grid-column: 1 / -1;
+  }
+  .dr-prod-cap {
+    display: block;
+    font-size: 10px;
+    line-height: 1.2;
+    color: #8a7f70;
+    text-align: center;
+    align-self: end;
   }
 }
 

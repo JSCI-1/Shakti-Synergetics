@@ -479,6 +479,9 @@ function RecordDetail({ record: savedRecord, onBack }) {
             ].map(([label, key]) => (
               <div className="dr-prod-row" key={key}>
                 <span className="dr-prod-name">{label}</span>
+                <span className="dr-prod-cap" aria-hidden="true">No. of Bags</span>
+                <span className="dr-prod-cap" aria-hidden="true">Quantity (kg)</span>
+                <span className="dr-prod-cap" aria-hidden="true">Total (kg)</span>
                 <div className="dr-prod-input drec-total-display">{record[`${key}_bags`] ?? '—'}</div>
                 <div className="dr-prod-input drec-total-display">{record[`${key}_qty`] ?? '—'}</div>
                 <div className="dr-prod-input dr-prod-total drec-total-display">{record[key] ?? '0'}</div>

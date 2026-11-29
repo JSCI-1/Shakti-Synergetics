@@ -145,6 +145,22 @@ function histValue(field: string, val: unknown): string {
   }
   return v(val) === '' ? '—' : v(val)
 }
+// Edit history under a value, exactly like the website shows under an edited
+// field: the latest edit time, then every previous value (newest first) with
+// its time — one item per line in the same cell. Unedited fields: value only.
+function withHistory(text: string, row: Record<string, unknown>, field: string): string {
+  const hist = (row.__hist && typeof row.__hist === 'object' && !Array.isArray(row.__hist))
+    ? row.__hist as Record<string, TsEntry[]> : {}
+  const arr = Array.isArray(hist[field]) ? hist[field] : []
+  if (arr.length < 2) return text
+  const lines = [text]
+  const latest = fmtIstTs(arr[arr.length - 1]?.ts)
+  if (latest) lines.push(latest)
+  arr.slice(0, -1).reverse().forEach(e => {
+    lines.push(`Previous: ${histValue(field, e?.v)} ${fmtIstTs(e?.ts)}`.trim())
+  })
+  return lines.join('\n')
+}
 function buildGrid(payload: Record<string, unknown>): { grid: Cell[][]; merges: { s: { r: number; c: number }; e: { r: number; c: number } }[] } {
   const date       = v(payload.date)
   const dryerType  = String(payload.dryer_type ?? '')
@@ -180,13 +196,14 @@ function buildGrid(payload: Record<string, unknown>): { grid: Cell[][]; merges: 
     const cells: Cell[] = [cell(slot, 'label')]
     HOURLY_COLS.forEach(col => {
       const val = v(row[col.key])
-      if (RANGE_FIELDS.has(col.key) && cautions[col.key] && val !== '') {
-        cells.push(cell(`${val} (${cautions[col.key] === 'high' ? 'EXCEEDS LIMIT' : 'BELOW LIMIT'})`, 'caution'))
-      } else {
-        cells.push(cell(val, 'cell'))
-      }
+      const flagged = RANGE_FIELDS.has(col.key) && cautions[col.key] && val !== ''
+      const shown = flagged ? `${val} (${cautions[col.key] === 'high' ? 'EXCEEDS LIMIT' : 'BELOW LIMIT'})` : val
+      const full = withHistory(shown, row, col.key)
+      // Edited cells are text (value + history lines); others keep numbers.
+      cells.push(full === shown ? cell(shown, flagged ? 'caution' : 'cell') : { v: full, s: flagged ? 'caution' : 'cell' })
     })
-    cells.push(cell(renderMaint(row.maintenance), 'cell'))
+    const maint = renderMaint(row.maintenance)
+    cells.push({ v: withHistory(maint, row, 'maintenance'), s: 'cell' })
     cells.push(cell(eventsTrail(row.__events, v(row.timestamp)), 'cell'))
     grid.push(cells)
   })
@@ -290,42 +307,6 @@ function buildGrid(payload: Record<string, unknown>): { grid: Cell[][]; merges: 
     grid.push(row)
   }
 
-  // ── Edit history: every hourly field that was changed after its first save,
-  // with the previous values and times — the same as shown under the field on
-  // the website. Only written when something was edited.
-  const LABEL: Record<string, string> = Object.fromEntries(HOURLY_COLS.map(c => [c.key, c.label]))
-  LABEL.maintenance = 'Maintenance'
-  const edits: { slot: string; field: string; now: string; at: string; prev: string }[] = []
-  TIME_SLOTS.forEach((slot, idx) => {
-    const row = (rows[idx] && typeof rows[idx] === 'object') ? rows[idx] as Record<string, unknown> : {}
-    const hist = (row.__hist && typeof row.__hist === 'object' && !Array.isArray(row.__hist))
-      ? row.__hist as Record<string, TsEntry[]> : {}
-    Object.keys(LABEL).forEach(field => {
-      const arr = Array.isArray(hist[field]) ? hist[field] : []
-      if (arr.length < 2) return
-      const last = arr[arr.length - 1]
-      const previous = arr.slice(0, -1).reverse()
-        .map(e => `${histValue(field, e?.v)} (${fmtIstTs(e?.ts)})`).join('; ')
-      edits.push({ slot, field: LABEL[field], now: histValue(field, last?.v), at: fmtIstTs(last?.ts), prev: previous })
-    })
-  })
-  if (edits.length) {
-    blank()
-    grid.push([{ v: 'EDIT HISTORY (changed after first save)', s: 'section', noWidth: true }])
-    // Merged blocks so this section never widens the hourly-table columns.
-    const blocks: [string, number, number][] = [['Time', 0, 0], ['Field', 1, 3], ['Value now', 4, 5], ['Edited at', 6, 8], ['Previous values (time)', 9, width - 1]]
-    const pushRow = (vals: string[], s: StyleKey) => {
-      const r = grid.length
-      const cells: Cell[] = Array.from({ length: width }, () => ({ v: '', s, noWidth: true }))
-      blocks.forEach(([, a, b], i) => {
-        cells[a] = { v: vals[i], s, noWidth: true }
-        if (b > a) merges.push({ s: { r, c: a }, e: { r, c: b } })
-      })
-      grid.push(cells)
-    }
-    pushRow(blocks.map(b => b[0]), 'header')
-    edits.forEach(e => pushRow([e.slot, e.field, e.now, e.at, e.prev], 'cell'))
-  }
   blank()
   // Time the log sheet was saved (sent by the website); a retry keeps the original time.
   const savedIso = v(payload.saved_at)
@@ -408,7 +389,14 @@ function buildXlsxBase64(payload: Record<string, unknown>): string {
   const widths = Array.from({ length: nCols }, () => 5)
   grid.forEach(r => r.forEach((c, ci) => {
     if (c.noWidth || c.v === '' || c.v === null) return
-    const need = c.s === 'header' ? wordWidth(c.v) : Math.min(MAX_COL, textWidth(c.v))
+    // An edited cell (value + history lines) only needs room for its value and
+    // a time ("11:57:14 pm"); the longer "Previous: …" lines wrap.
+    const str = String(c.v)
+    const need = c.s === 'header'
+      ? wordWidth(c.v)
+      : str.includes('\n')
+        ? Math.min(MAX_COL, Math.max(str.split('\n')[0].length, 12))
+        : Math.min(MAX_COL, textWidth(c.v))
     widths[ci] = Math.max(widths[ci], need + 1)
   }))
   ws['!cols'] = widths.map(wch => ({ wch }))
@@ -428,7 +416,7 @@ function buildXlsxBase64(payload: Record<string, unknown>): string {
             if (last.length && (last + ' ' + word).length > w) acc.push(word); else acc[acc.length - 1] = last ? last + ' ' + word : word
             return acc
           }, ['']).length
-        : Math.ceil(textWidth(c.v) / w)
+        : String(c.v).split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / w)), 0)
       lines = Math.max(lines, n)
     })
     return lines > 1 ? { hpt: 13.5 * lines } : {}

@@ -3430,6 +3430,10 @@ function DryerForm({
               {PROD_PARTS.map(part => (
                 <div className="dr-prod-row" key={part.key}>
                   <span className="dr-prod-name">{part.label}</span>
+                  {/* Per-row captions — shown on phones only (the heading row is hidden there) */}
+                  <span className="dr-prod-cap" aria-hidden="true">No. of Bags</span>
+                  <span className="dr-prod-cap" aria-hidden="true">Quantity (kg)</span>
+                  <span className="dr-prod-cap" aria-hidden="true">Total (kg)</span>
                   <input
                     type="text"
                     inputMode="decimal"
