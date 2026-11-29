@@ -135,6 +135,14 @@ const TRACE_FIELDS = ['batch_no', 'charge_tank', 'charge_start', 'charge_stop', 
 const traceRowHasData = r => !!r && TRACE_FIELDS.some(f => has(r[f]))
 const traceHasData = e => (e.rows || []).some(traceRowHasData) || has(e.checkedBy) || has(e.approvedBy)
 
+// A LIVE (not yet saved) entry only shows once the operator has entered a batch
+// number: for the Process Job Card, the batch's own Batch No. (not the per-row
+// "Batch No." column of the input table, tank or quantities); for Batch
+// Traceability, a row that has its batch no. Anything else (just testing a time,
+// a pre-filled tank, signatures) stays hidden until then.
+const jobCardIsLive = e => (e.batches || []).some(b => has(b.batchNo))
+const traceIsLive = e => (e.rows || []).some(r => !!r && has(r.batch_no))
+
 const consumptionHasData = e => Object.entries(e.values || {}).some(([k, v]) => k !== 'date' && k !== 'timestamp' && has(v))
 
 // ─── presentational pieces ───────────────────────────────────────────────────
@@ -404,10 +412,10 @@ export default function BatchOperatorActivity() {
       const date = toDate(d.log_date)
       if (d.section === 'batch_job_card') {
         const e = jobCardFromDraft(date, d.data, at)
-        if (jobCardHasData(e) && !jc.has(date)) pickNewest(jc, e)
+        if (jobCardHasData(e) && jobCardIsLive(e) && !jc.has(date)) pickNewest(jc, e)
       } else if (d.section === 'batch_traceability') {
         const e = traceFromDraft(date, d.data, at)
-        if (traceHasData(e) && !tr.has(date)) pickNewest(tr, e)
+        if (traceHasData(e) && traceIsLive(e) && !tr.has(date)) pickNewest(tr, e)
       } else if (d.section === 'slurry_consumption') {
         const e = consumptionFromDraft(date, d.data, at)
         if (consumptionHasData(e) && !sc.has(date)) pickNewest(sc, e)

@@ -202,15 +202,16 @@ export async function deleteSharedDraft(section, date) {
  * @param {Function} o.onRemoteCleared () => void — shared row was deleted by someone else
  * @param {Function} [o.itemKey]       (item) => stable key | null — when given, arrays of
  *                                       objects are merged by this key, not by position
+ * @param {Function} [o.normalize]     (blob) => blob — applied to every merged blob (e.g. sort rows)
  * @param {Function} [o.confirmRemoteCleared] async (date) => bool — called when the shared
  *                                       row has vanished; return true only when the permanent
  *                                       record really exists. When false, the local data is
  *                                       kept and re-shared instead of being wiped.
  * @returns {{ suppress: Function }}   suppress() — call right before a permanent save
  */
-export function useSharedDraft({ section, date, blob, hasData, apply, onRemoteCleared, loadSaved, onDateSwitch, loadSavedForAll = false, itemKey, confirmRemoteCleared }) {
+export function useSharedDraft({ section, date, blob, hasData, apply, onRemoteCleared, loadSaved, onDateSwitch, loadSavedForAll = false, itemKey, confirmRemoteCleared, normalize }) {
   const latest = useRef({})
-  latest.current = { blob, hasData, apply, onRemoteCleared, loadSaved, onDateSwitch, loadSavedForAll, itemKey, confirmRemoteCleared }
+  latest.current = { blob, hasData, apply, onRemoteCleared, loadSaved, onDateSwitch, loadSavedForAll, itemKey, confirmRemoteCleared, normalize }
   const lastDate = useRef(date)
 
   const base = useRef(undefined)         // last agreed blob
@@ -337,7 +338,10 @@ export function useSharedDraft({ section, date, blob, hasData, apply, onRemoteCl
       }
 
       seenRemote.current = true
-      const merged = merge3(base.current, local, remote, latest.current.itemKey)
+      let merged = merge3(base.current, local, remote, latest.current.itemKey)
+      // Optional caller clean-up (e.g. keep rows in batch-number order). Applied
+      // BEFORE comparing, so a wrongly ordered shared copy is also repaired.
+      if (latest.current.normalize) merged = latest.current.normalize(merged)
       if (!same(merged, local)) doApply(merged)
       if (same(merged, remote)) { base.current = merged; conflicts.current = 0; return }
       const w2 = await writeShared(merged, res.data.updated_at ?? null)

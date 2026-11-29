@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+﻿import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { supabase, supabaseReady } from '../supabaseClient'
 import { useDraft, useUserId } from '../utils/useDraft.js'
@@ -282,10 +282,24 @@ const TOTAL_RUNNING_TANKS = [
   { key: 'nm',  label: 'NM (2000 Lt.)'   },
 ]
 
-function emptyRow(batch_no = '', charge_tank = '') {
+// Strictly increasing creation stamp (ms + fraction): later rows ALWAYS get a larger
+// value, even inside the same millisecond. Rows are kept in this order, so a new row
+// is always at the BOTTOM no matter what batch number is typed in it.
+let lastStamp = 0
+function nextStamp() {
+  lastStamp = Math.max(Date.now() + Math.random() * 0.001, lastStamp + 0.001)
+  return lastStamp
+}
+
+function emptyRow(batch_no = '', charge_tank = '', batch_ref = '') {
+  const stamp = nextStamp()
   return {
-    id: Date.now() + Math.random(),
+    id: stamp,
+    created: stamp,   // creation order — see sortRowsByCreation
     batch_no,
+    // id of the Process Job Card batch this row belongs to (keeps the row tied to
+    // its batch when the batch number is typed / changed later)
+    batch_ref,
     charge_tank,
     charge_start: '', charge_stop: '',
     hs_tank:     charge_tank,
@@ -318,6 +332,25 @@ const ENTRY_FIELDS = ['charge_start', 'charge_stop', 'hs_start', 'hs_stop', 'lst
 function rowHasEntries(r) {
   return !!r && ENTRY_FIELDS.some(f => String(r[f] ?? '').trim() !== '')
 }
+
+// Rows are ALWAYS shown / shared / saved in the order they were CREATED (oldest
+// first). A new batch's row is the newest, so it is at the BOTTOM whatever batch
+// number (or letters, or a typo) is typed — and whatever order another phone, an
+// older version of the page or an earlier merge left the rows in. Rows saved before
+// this change have no 'created' value; their 'id' is a creation timestamp too.
+// A row with no usable stamp goes last. Equal stamps keep their order.
+function sortRowsByCreation(rows) {
+  if (!Array.isArray(rows) || rows.length < 2) return rows
+  const key = r => {
+    const n = Number(r && (r.created != null ? r.created : r.id))
+    return Number.isFinite(n) ? n : Infinity
+  }
+  const sorted = rows.map((r, i) => ({ r, i, k: key(r) }))
+    .sort((x, y) => (x.k === y.k ? 0 : x.k < y.k ? -1 : 1) || (x.i - y.i))
+    .map(x => x.r)
+  return sorted.every((r, i) => r === rows[i]) ? rows : sorted
+}
+const sortBlobRows = b => (b && Array.isArray(b.rows)) ? { ...b, rows: sortRowsByCreation(b.rows) } : b
 
 // yyyy-mm-dd → dd-mm-yyyy
 function fmtDmy(d) {
@@ -371,9 +404,9 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
   // shows the SAME date as this form. Another date (e.g. yesterday) shows only
   // its own shared draft / saved record, never today's batches.
   //
-  // One row per batch, matched POSITIONALLY so already-entered time/tank values
-  // in a row are preserved when a new batch is appended (the new batch simply
-  // adds a fresh trailing row). Extra rows beyond the batch count are dropped
+  // One row per batch, matched by batch id / number so already-entered values
+  // in a row are preserved when a new batch is appended (the new batch always
+  // adds a fresh row at the END). Extra rows beyond the batch count are dropped
   // ONLY when nothing was entered in them — a row with any time / LST tank is
   // kept (the operator removes it with ✕). So a Process Job Card reset (after
   // "Save Job Card", a reload, or another operator's save) can no longer wipe
@@ -386,29 +419,42 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
       const prevRows = prev.rows || []
       const noOf = r => String((r && r.batch_no) ?? '').trim()
 
-      // Pair every Process batch with an EXISTING row by BATCH NUMBER (never by
-      // position — a position match put one batch's times on another batch's
-      // row whenever the Process list was reset, reordered or shortened).
+      const refOf = r => String((r && r.batch_ref) ?? '').trim()
+
+      // Pair every Process batch with an EXISTING row — never by position:
+      //   1. by the batch's id (stored in the row as batch_ref) — this keeps a row
+      //      attached to its batch when the batch number is typed or changed;
+      //   2. else by BATCH NUMBER (rows saved before batch_ref existed).
+      // A batch with no row is NEVER given an existing row: it gets a NEW row at
+      // the END of the table. (The one exception is the single untouched blank
+      // starter row at the very bottom.) So a new batch can never take over, or
+      // appear above, rows that are already there.
       const rowOfBatch = new Array(sharedBatches.length).fill(-1)   // batch idx → prevRows idx
       const used = new Set()
+      const idxByRef = new Map()
       const idxByNo = new Map()
-      prevRows.forEach((r, i) => { const n = noOf(r); if (n && !idxByNo.has(n)) idxByNo.set(n, i) })
+      prevRows.forEach((r, i) => {
+        const rf = refOf(r); if (rf && !idxByRef.has(rf)) idxByRef.set(rf, i)
+        const n = noOf(r);   if (n  && !idxByNo.has(n))   idxByNo.set(n, i)
+      })
       sharedBatches.forEach((b, j) => {
+        const rf = String(b.id ?? '').trim()
+        const i = rf ? idxByRef.get(rf) : undefined
+        if (i !== undefined && !used.has(i)) { rowOfBatch[j] = i; used.add(i) }
+      })
+      sharedBatches.forEach((b, j) => {
+        if (rowOfBatch[j] !== -1) return
         const n = String(b.batch_no ?? '').trim()
         const i = n ? idxByNo.get(n) : undefined
         if (i !== undefined && !used.has(i)) { rowOfBatch[j] = i; used.add(i) }
       })
-      // A batch still unmatched (its number was just typed, or it has none yet)
-      // may adopt a row that is not claimed by any batch: first a row with no
-      // batch number, then — numbered batches only — a row with nothing entered.
-      // A row that holds entries and a DIFFERENT batch number is never re-labelled.
-      sharedBatches.forEach((b, j) => {
-        if (rowOfBatch[j] !== -1) return
-        const hasNo = String(b.batch_no ?? '').trim() !== ''
-        let pick = prevRows.findIndex((r, i) => !used.has(i) && noOf(r) === '')
-        if (pick === -1 && hasNo) pick = prevRows.findIndex((r, i) => !used.has(i) && !rowHasEntries(r))
-        if (pick !== -1) { rowOfBatch[j] = pick; used.add(pick) }
-      })
+      // Untouched blank starter row (no batch, no entries) at the very bottom
+      // may be used by ONE still-unmatched batch.
+      const last = prevRows.length - 1
+      if (last >= 0 && !used.has(last) && !refOf(prevRows[last]) && !noOf(prevRows[last]) && !rowHasEntries(prevRows[last])) {
+        const j = rowOfBatch.indexOf(-1)
+        if (j !== -1) { rowOfBatch[j] = last; used.add(last) }
+      }
 
       // Existing rows keep their ORDER. Operator entries are preserved.
       // Batch No. is FETCHED from the Process batch; the stage tanks
@@ -423,8 +469,11 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
         const b = batchOfRow.get(i)
         if (b) {
           const tank = b.tank_type || ''
+          const adoptedBlank = !refOf(existing) && !noOf(existing) && !rowHasEntries(existing)
           newRows.push({
             ...existing,
+            ...(adoptedBlank ? { created: nextStamp() } : null),
+            batch_ref:   String(b.id ?? ''),
             batch_no:    b.batch_no || existing.batch_no || '',
             charge_tank: existing.charge_tank || tank,
             hs_tank:     existing.hs_tank     || tank,
@@ -434,11 +483,12 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
           newRows.push(existing)
         }
       })
-      // A batch with no row yet starts fresh (batch no. + tank pre-filled), at the end.
+      // A batch with no row yet starts fresh (batch no. + tank pre-filled), at the
+      // END — in the order the batches were created on the Process Job Card.
       rowOfBatch.forEach((i, j) => {
-        if (i === -1) newRows.push(emptyRow(sharedBatches[j].batch_no, sharedBatches[j].tank_type))
+        if (i === -1) newRows.push(emptyRow(sharedBatches[j].batch_no, sharedBatches[j].tank_type, String(sharedBatches[j].id ?? '')))
       })
-      return { ...prev, rows: newRows.length > 0 ? newRows : [emptyRow()] }
+      return { ...prev, rows: newRows.length > 0 ? sortRowsByCreation(newRows) : [emptyRow()] }
     })
   }, [sharedBatches, sharedBatches.length, sharedBatchDate, form.date, savedInfo])  // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -497,7 +547,9 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
     section: 'batch_traceability',
     date: form.date,
     blob: sharedBlob,
+    // Shared (→ live in Production Activity) as soon as a row exists with its batch no.
     hasData: b => !readOnly && (!!(b.checked_by || b.approved_by) || (b.rows || []).some(r =>
+      String((r && r.batch_no) ?? '').trim() !== '' ||
       r.lst_tank || ['charge_start', 'charge_stop', 'hs_start', 'hs_stop', 'lst_start', 'lst_stop',
         's1_start', 's1_stop', 's2_start', 's2_stop', 'finish_start', 'finish_stop'].some(f => r[f])
     )),
@@ -506,7 +558,7 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
       if (!m.rows.every(r => r && r.id != null)) return
       setForm(p => ({
         ...p,
-        rows: m.rows,
+        rows: sortRowsByCreation(m.rows),
         checked_by: m.checked_by ?? '',
         approved_by: m.approved_by ?? '',
       }))
@@ -523,9 +575,12 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
     // Rows are merged between operators by BATCH NUMBER (or their own id when
     // there is none), never by position — so a row added/removed on one screen
     // can no longer shift the other rows' entries up or down.
+    normalize: sortBlobRows,
     itemKey: r => {
       const n = String((r && r.batch_no) ?? '').trim()
       if (n) return 'b:' + n
+      const rf = String((r && r.batch_ref) ?? '').trim()
+      if (rf) return 'r:' + rf
       return r && r.id != null ? 'i:' + r.id : null
     },
     // The shared copy vanishing is treated as "another operator saved" ONLY when
