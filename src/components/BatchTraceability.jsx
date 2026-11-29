@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react'
+import { createPortal } from 'react-dom'
 import { supabase, supabaseReady } from '../supabaseClient'
 import { useDraft, useUserId } from '../utils/useDraft.js'
 import { useSharedDraft, deleteSharedDraft, fetchLatestSaved } from '../utils/useSharedDraft.js'
@@ -86,42 +87,162 @@ function computeTotals(rows) {
   return { hs1: fmt(mins.hs1), hs2: fmt(mins.hs2), hs3: fmt(mins.hs3), nm: fmt(mins.nm) }
 }
 
-// ── 12-hour time cell: three dropdowns (Hour / Minute / AM-PM) ────────────────
-// The cell STORES a 24-hour "HH:mm" string (the SAME format we already store →
-// saved records and the DB stay compatible); the dropdowns only change the UI.
-function TimeCell({ value, onChange, disabled = false }) {
-  const parsed = parse24(value)        // { h12, min, mer } | null
-  const h12 = parsed ? parsed.h12 : ''
-  const min = parsed ? parsed.min : ''
-  const mer = parsed ? parsed.mer : 'AM'
+// ── Compact time picker (Batch Traceability only) ─────────────────────────────
+// Each time cell is ONE compact field with a clock icon showing "08:30 AM".
+// Tapping it opens a small "Select Time" popup with three choices — Hour
+// (01–12), Minute (00–59) and AM / PM — and Cancel / OK buttons. Nothing changes
+// until OK is pressed. The VALUE is still STORED as a 24-hour "HH:mm" string
+// (unchanged format → saved records, totals and the DB stay compatible); only
+// what is shown / picked is 12-hour.
+const HOUR_OPTS = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'))
+const MIN_OPTS  = MINUTES
 
-  // Rebuild "HH:mm" from whichever part changed. If both hour and minute are
-  // blank, the cell is cleared (''). If only one is picked, sensible defaults
-  // (hour→12, minute→00, meridiem→AM) complete a usable time.
-  const update = (nextH12, nextMin, nextMer) => {
-    if (nextH12 === '' && nextMin === '') { onChange(''); return }
-    onChange(to24(nextH12 || '12', nextMin || '00', nextMer || 'AM'))
-  }
+// "13:05" → "01:05 PM"  ('' when empty / unparseable)
+function fmt12(v) {
+  const p = parse24(v)
+  return p ? `${p.h12.padStart(2, '0')}:${p.min} ${p.mer}` : ''
+}
 
+function ClockIcon({ size = 16 }) {
   return (
-    <div className="bt-time12">
-      <select className="bt-time12-sel" value={h12} disabled={disabled}
-        onChange={e => update(e.target.value, min, mer)}>
-        <option value="">--</option>
-        {HOURS_12.map(h => <option key={h} value={h}>{h}</option>)}
-      </select>
-      <span className="bt-time12-colon">:</span>
-      <select className="bt-time12-sel" value={min} disabled={disabled}
-        onChange={e => update(h12, e.target.value, mer)}>
-        <option value="">--</option>
-        {MINUTES.map(m => <option key={m} value={m}>{m}</option>)}
-      </select>
-      <select className="bt-time12-sel bt-time12-mer" value={mer} disabled={disabled}
-        onChange={e => update(h12, min, e.target.value)}>
-        <option value="AM">AM</option>
-        <option value="PM">PM</option>
-      </select>
-    </div>
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  )
+}
+
+function Chevron() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  )
+}
+
+const POP_W = 300
+const POP_H = 230   // estimate, only used to decide above / below the field
+
+function TimePopup({ anchorRef, value, onCancel, onOk, onClear }) {
+  // Start from the stored time; for an empty cell start from the current time.
+  const [sel, setSel] = useState(() => {
+    const p = parse24(value)
+    if (p) return { h: p.h12.padStart(2, '0'), m: p.min, mer: p.mer }
+    const d = new Date()
+    const h24 = d.getHours()
+    const h12 = h24 % 12 === 0 ? 12 : h24 % 12
+    return { h: String(h12).padStart(2, '0'), m: String(d.getMinutes()).padStart(2, '0'), mer: h24 >= 12 ? 'PM' : 'AM' }
+  })
+  const [mobile] = useState(() => typeof window !== 'undefined' && window.matchMedia('(max-width: 640px)').matches)
+  const [pos, setPos] = useState({ top: 0, left: 0 })
+  const hourRef = useRef(null)
+
+  // Desktop: sit right under the field (above it when there is no room), kept
+  // inside the screen, and follow the field while the table scrolls.
+  useEffect(() => {
+    if (mobile) return undefined
+    const place = () => {
+      const el = anchorRef.current
+      if (!el) return
+      const r = el.getBoundingClientRect()
+      const vw = window.innerWidth, vh = window.innerHeight
+      const left = Math.max(8, Math.min(r.left, vw - POP_W - 8))
+      const below = r.bottom + 6
+      const top = below + POP_H > vh - 8 ? Math.max(8, r.top - POP_H - 6) : below
+      setPos({ top, left })
+    }
+    place()
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => { window.removeEventListener('scroll', place, true); window.removeEventListener('resize', place) }
+  }, [mobile, anchorRef])
+
+  useEffect(() => {
+    const t = setTimeout(() => hourRef.current && hourRef.current.focus(), 0)
+    const onKey = e => { if (e.key === 'Escape') { e.preventDefault(); onCancel() } }
+    document.addEventListener('keydown', onKey)
+    return () => { clearTimeout(t); document.removeEventListener('keydown', onKey) }
+  }, [])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  const ok = () => onOk(to24(sel.h, sel.m, sel.mer))
+
+  return createPortal(
+    <div className={`bt-tp-overlay${mobile ? ' bt-tp-overlay-mobile' : ''}`}
+      onMouseDown={e => { if (e.target === e.currentTarget) onCancel() }}>
+      <div className="bt-tp-pop" role="dialog" aria-modal="true" aria-label="Select Time"
+        style={mobile ? undefined : { top: pos.top, left: pos.left }}>
+        <div className="bt-tp-head">
+          <span className="bt-tp-head-icon"><ClockIcon size={18} /></span>
+          <span className="bt-tp-head-title">Select Time / <span className="bt-tp-hi">समय चुनें</span></span>
+          {value ? <button type="button" className="bt-tp-clear" onClick={onClear}>Clear</button> : null}
+        </div>
+
+        <div className="bt-tp-row">
+          <label className="bt-tp-col">
+            <span className="bt-tp-lbl">Hour</span>
+            <span className="bt-tp-selwrap">
+              <select ref={hourRef} className="bt-tp-sel" value={sel.h}
+                onChange={e => setSel(s => ({ ...s, h: e.target.value }))}>
+                {HOUR_OPTS.map(h => <option key={h} value={h}>{h}</option>)}
+              </select>
+              <Chevron />
+            </span>
+          </label>
+          <label className="bt-tp-col">
+            <span className="bt-tp-lbl">Minute</span>
+            <span className="bt-tp-selwrap">
+              <select className="bt-tp-sel" value={sel.m}
+                onChange={e => setSel(s => ({ ...s, m: e.target.value }))}>
+                {MIN_OPTS.map(m => <option key={m} value={m}>{m}</option>)}
+              </select>
+              <Chevron />
+            </span>
+          </label>
+          <div className="bt-tp-col">
+            <span className="bt-tp-lbl">AM / PM</span>
+            <div className="bt-tp-seg" role="radiogroup" aria-label="AM or PM">
+              {['AM', 'PM'].map(x => (
+                <button key={x} type="button" role="radio" aria-checked={sel.mer === x}
+                  className={`bt-tp-seg-btn${sel.mer === x ? ' bt-tp-seg-on' : ''}`}
+                  onClick={() => setSel(s => ({ ...s, mer: x }))}>{x}</button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="bt-tp-actions">
+          <button type="button" className="bt-tp-btn bt-tp-cancel" onClick={onCancel}>Cancel</button>
+          <button type="button" className="bt-tp-btn bt-tp-ok" onClick={ok}>OK</button>
+        </div>
+      </div>
+    </div>,
+    document.body
+  )
+}
+
+function TimeCell({ value, onChange, disabled = false }) {
+  const [open, setOpen] = useState(false)
+  const btnRef = useRef(null)
+  const text = fmt12(value)
+  return (
+    <>
+      <button type="button" ref={btnRef}
+        className={`bt-tp-field${text ? '' : ' bt-tp-field-empty'}`}
+        disabled={disabled} aria-haspopup="dialog" aria-expanded={open}
+        onClick={() => setOpen(true)}>
+        <span className="bt-tp-field-icon"><ClockIcon /></span>
+        <span className="bt-tp-field-text">{text || '--:-- --'}</span>
+        <span className="bt-tp-field-chev"><Chevron /></span>
+      </button>
+      {open && (
+        <TimePopup anchorRef={btnRef} value={value}
+          onCancel={() => setOpen(false)}
+          onClear={() => { onChange(''); setOpen(false) }}
+          onOk={v => { onChange(v); setOpen(false) }} />
+      )}
+    </>
   )
 }
 
@@ -610,22 +731,22 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
                       value={row.batch_no}
                       onChange={e => setRow(ri, 'batch_no', e.target.value)} />
                   </td>
-                  <SC row={row} field="charge_tank"  ri={ri} options={CHARGE_TANKS} />
-                  <TC row={row} field="charge_start" ri={ri} />
-                  <TC row={row} field="charge_stop"  ri={ri} />
-                  <SC row={row} field="hs_tank"  ri={ri} options={HS_TANKS} />
-                  <TC row={row} field="hs_start"  ri={ri} />
-                  <TC row={row} field="hs_stop"   ri={ri} />
-                  <SC row={row} field="lst_tank"  ri={ri} options={LST_TANKS} />
-                  <TC row={row} field="lst_start" ri={ri} />
-                  <TC row={row} field="lst_stop"  ri={ri} />
-                  <TC row={row} field="s1_start"  ri={ri} />
-                  <TC row={row} field="s1_stop"   ri={ri} />
-                  <TC row={row} field="s2_start"  ri={ri} />
-                  <TC row={row} field="s2_stop"   ri={ri} />
-                  <SC row={row} field="finish_tank"  ri={ri} options={FST_TANKS} />
-                  <TC row={row} field="finish_start" ri={ri} />
-                  <TC row={row} field="finish_stop"  ri={ri} />
+                  {SC({ row, field: 'charge_tank', ri, options: CHARGE_TANKS })}
+                  {TC({ row, field: 'charge_start', ri })}
+                  {TC({ row, field: 'charge_stop', ri })}
+                  {SC({ row, field: 'hs_tank', ri, options: HS_TANKS })}
+                  {TC({ row, field: 'hs_start', ri })}
+                  {TC({ row, field: 'hs_stop', ri })}
+                  {SC({ row, field: 'lst_tank', ri, options: LST_TANKS })}
+                  {TC({ row, field: 'lst_start', ri })}
+                  {TC({ row, field: 'lst_stop', ri })}
+                  {TC({ row, field: 's1_start', ri })}
+                  {TC({ row, field: 's1_stop', ri })}
+                  {TC({ row, field: 's2_start', ri })}
+                  {TC({ row, field: 's2_stop', ri })}
+                  {SC({ row, field: 'finish_tank', ri, options: FST_TANKS })}
+                  {TC({ row, field: 'finish_start', ri })}
+                  {TC({ row, field: 'finish_stop', ri })}
                   <td className="bt-td-del">
                     {!readOnly && form.rows.length > 1 && (
                       <button type="button" className="bt-del-btn" onClick={() => removeRow(ri)}>✕</button>

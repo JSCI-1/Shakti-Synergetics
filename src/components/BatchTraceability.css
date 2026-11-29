@@ -217,3 +217,94 @@ input[type="time"].bt-input-cell { min-width: 84px; }
   .bt-sig-field:last-child { border-bottom: none; }
   .bt-save-btn, .bt-reset-btn { flex: 1; text-align: center; }
 }
+
+/* ════════════════════════════════════
+   COMPACT TIME PICKER (Batch Traceability only)
+   One field + clock icon → "Select Time" popup (Hour / Minute / AM-PM, Cancel / OK)
+   ════════════════════════════════════ */
+.bt-tp-field {
+  display: flex; align-items: center; gap: 6px;
+  width: 100%; min-width: 108px; height: 32px; box-sizing: border-box;
+  padding: 0 8px; border: 1px solid #d8d2c8; border-radius: 6px;
+  background: #fff; color: #2d2d2d; cursor: pointer;
+  font-family: inherit; font-size: 12px; font-weight: 600; text-align: left;
+  touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+}
+.bt-tp-field:hover:not(:disabled) { border-color: #b85c2c; }
+.bt-tp-field:focus-visible { outline: 2px solid #b85c2c; outline-offset: 1px; }
+.bt-tp-field:disabled { background: #f5f2ee; color: #5a5047; cursor: default; }
+.bt-tp-field-icon { display: inline-flex; color: #b85c2c; flex: 0 0 auto; }
+.bt-tp-field-text { flex: 1 1 auto; white-space: nowrap; }
+.bt-tp-field-empty .bt-tp-field-text { color: #a39a90; font-weight: 500; }
+.bt-tp-field-chev { display: inline-flex; color: #8a7d70; flex: 0 0 auto; }
+
+.bt-tp-overlay { position: fixed; inset: 0; z-index: 10001; }
+.bt-tp-overlay-mobile {
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px; background: rgba(0, 0, 0, 0.5);
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+}
+.bt-tp-pop {
+  position: fixed; width: 300px; box-sizing: border-box;
+  background: #fff; border: 1px solid #e0dbd4; border-radius: 12px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.22);
+  padding: 12px 14px 14px; font-family: inherit; color: #2d2d2d;
+}
+.bt-tp-overlay-mobile .bt-tp-pop { position: relative; width: 100%; max-width: 340px; }
+
+.bt-tp-head {
+  display: flex; align-items: center; gap: 8px;
+  padding-bottom: 10px; border-bottom: 1px solid #e0dbd4;
+}
+.bt-tp-head-icon { display: inline-flex; color: #b85c2c; }
+.bt-tp-head-title { flex: 1; font-size: 15px; font-weight: 700; color: #1a1a1a; }
+.bt-tp-hi { font-weight: 600; }
+.bt-tp-clear {
+  background: none; border: none; padding: 4px 6px; border-radius: 6px;
+  font-size: 12px; font-weight: 700; color: #c0392b; cursor: pointer;
+}
+.bt-tp-clear:hover { background: #fde8e8; }
+
+.bt-tp-row { display: flex; gap: 10px; padding: 12px 0; align-items: flex-end; }
+.bt-tp-col { display: flex; flex-direction: column; gap: 6px; flex: 1 1 0; min-width: 0; }
+.bt-tp-lbl { font-size: 12px; font-weight: 600; color: #7a6a5a; text-align: center; }
+
+.bt-tp-selwrap { position: relative; display: block; }
+.bt-tp-selwrap > svg {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+  color: #8a7d70; pointer-events: none;
+}
+.bt-tp-sel {
+  appearance: none; -webkit-appearance: none;
+  width: 100%; height: 42px; box-sizing: border-box;
+  padding: 0 26px 0 12px; border: 1px solid #d8d0c8; border-radius: 8px;
+  background: #f7f4f0; color: #1a1a1a;
+  font-family: inherit; font-size: 17px; font-weight: 600; cursor: pointer;
+}
+.bt-tp-sel:focus { outline: none; border-color: #b85c2c; background: #fff; box-shadow: 0 0 0 2px rgba(184, 92, 44, 0.18); }
+
+.bt-tp-seg {
+  display: flex; height: 42px; box-sizing: border-box; padding: 3px;
+  background: #ece6de; border-radius: 999px;
+}
+.bt-tp-seg-btn {
+  flex: 1; border: none; background: transparent; border-radius: 999px;
+  font-family: inherit; font-size: 14px; font-weight: 700; color: #5a5047; cursor: pointer;
+  touch-action: manipulation;
+}
+.bt-tp-seg-on { background: #b85c2c; color: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25); }
+
+.bt-tp-actions { display: flex; gap: 10px; padding-top: 12px; border-top: 1px solid #e0dbd4; }
+.bt-tp-btn {
+  flex: 1; height: 44px; border-radius: 8px;
+  font-family: inherit; font-size: 15px; font-weight: 700; cursor: pointer;
+  touch-action: manipulation;
+}
+.bt-tp-cancel { background: #fff; color: #2d2d2d; border: 1px solid #c8c0b8; }
+.bt-tp-cancel:hover { border-color: #b85c2c; color: #b85c2c; }
+.bt-tp-ok { background: #b85c2c; color: #fff; border: 1px solid #b85c2c; }
+.bt-tp-ok:hover { background: #9e4c22; }
+.bt-tp-btn:focus-visible, .bt-tp-seg-btn:focus-visible, .bt-tp-clear:focus-visible {
+  outline: 3px solid rgba(184, 92, 44, 0.45); outline-offset: 2px;
+}
