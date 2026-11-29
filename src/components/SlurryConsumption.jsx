@@ -4,6 +4,7 @@ import { useDraft, useUserId } from '../utils/useDraft.js'
 import { useSharedDraft, deleteSharedDraft, canon } from '../utils/useSharedDraft.js'
 import { formatDate as fmtDate } from '../utils/formatDate.js'
 import SharedStatus from './SharedStatus.jsx'
+import ConfirmSaveDialog from './ConfirmSaveDialog.jsx'
 import './SlurryConsumption.css'
 
 function todayISO() { return new Date().toISOString().slice(0, 10) }
@@ -65,6 +66,7 @@ export default function SlurryConsumption() {
   // ── Entry for the date the operator selects (defaults to today) ──
   const [entryDate, setEntryDateRaw] = useDraft(`draft:${uid}:batch:consumptionDate`, todayISO())
   const [form, setForm, clearFormDraft] = useDraft(`draft:${uid}:batch:consumption`, emptyForm())
+  const [confirmOpen, setConfirmOpen] = useState(false)   // "Do you want to save?" popup
   const [saving, setSaving] = useState(false)
   const [saved, setSaved]   = useState(false)
   const [error, setError]   = useState('')
@@ -201,7 +203,18 @@ export default function SlurryConsumption() {
     set('timestamp', stamp12hr())
   }
 
-  async function handleSubmit() {
+  // Save button: run the usual checks, then ASK before saving.
+  // "No" just closes the popup; the form is untouched and nothing is saved.
+  function handleSubmit() {
+    if (saving) return
+    if (!supabaseReady) { setError('Supabase not configured.'); return }
+    if (locked) return
+    if (!entryDate) { setError('Select the date before saving.'); return }
+    setError('')
+    setConfirmOpen(true)
+  }
+
+  async function doSave() {
     if (!supabaseReady) { setError('Supabase not configured.'); return }
     if (locked) return
     if (!entryDate) { setError('Select the date before saving.'); return }
@@ -261,6 +274,11 @@ export default function SlurryConsumption() {
 
   return (
     <div className="sc-wrapper">
+      <ConfirmSaveDialog
+        open={confirmOpen}
+        onNo={() => setConfirmOpen(false)}
+        onYes={() => { setConfirmOpen(false); doSave() }}
+      />
       <div className="sc-title-bar">
         <div className="sc-title-main">
           Slurry Consumption Report / <span className="sc-title-hi">स्लरी खपत रिपोर्ट</span>

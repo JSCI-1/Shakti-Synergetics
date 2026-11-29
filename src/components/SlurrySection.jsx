@@ -3,6 +3,7 @@ import { supabase, supabaseReady } from '../supabaseClient'
 import { useDraft, useUserId } from '../utils/useDraft.js'
 import { useSharedDraft, deleteSharedDraft, fetchLatestSaved } from '../utils/useSharedDraft.js'
 import SharedStatus from './SharedStatus.jsx'
+import ConfirmSaveDialog from './ConfirmSaveDialog.jsx'
 import './SlurrySection.css'
 
 const DEFAULT_INPUT_OPTIONS = [
@@ -229,6 +230,7 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
 
   // ── form state (meta: date, operators, approval) ──
   const [form, setForm, clearFormDraft] = useDraft(`draft:${uid}:batch:form`, emptyForm())
+  const [confirmOpen, setConfirmOpen] = useState(false)   // "Do you want to save?" popup
   const [saving, setSaving] = useState(false)
   const [saved,  setSaved]  = useState(false)
   const [error,  setError]  = useState('')
@@ -637,9 +639,22 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
   // MAIN FORM SUBMIT
   // =========================================================
 
-  async function handleSubmit(e) {
+  // Save button / Enter: run the usual checks, then ASK before saving.
+  // "No" just closes the popup; the form is untouched and nothing is saved.
+  function handleSubmit(e) {
     e.preventDefault()
+    if (saving) return
+    if (!supabaseReady) {
+      setError('Supabase not configured.')
+      return
+    }
+    if (locked) return
+    if (!form.date) { setError('Select the date before saving.'); return }
+    setError('')
+    setConfirmOpen(true)
+  }
 
+  async function doSave() {
     if (!supabaseReady) {
       setError('Supabase not configured.')
       return
@@ -713,6 +728,12 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
 
   return (
     <div className="sl-wrapper">
+
+      <ConfirmSaveDialog
+        open={confirmOpen}
+        onNo={() => setConfirmOpen(false)}
+        onYes={() => { setConfirmOpen(false); doSave() }}
+      />
 
       {/* ── Toast notification ── */}
       {toast && (

@@ -3,6 +3,7 @@ import { supabase, supabaseReady } from '../supabaseClient'
 import { useDraft, useUserId } from '../utils/useDraft.js'
 import { useSharedDraft, deleteSharedDraft, fetchLatestSaved } from '../utils/useSharedDraft.js'
 import SharedStatus from './SharedStatus.jsx'
+import ConfirmSaveDialog from './ConfirmSaveDialog.jsx'
 import './BatchTraceability.css'
 
 // ── 12-hour time dropdown helpers ────────────────────────────────────────────
@@ -215,6 +216,7 @@ function fmtSavedAt(iso) {
 export default function BatchTraceability({ sharedBatches = [], sharedBatchDate = '' }) {
   const uid = useUserId()
   const [form, setForm, clearFormDraft] = useDraft(`draft:${uid}:batch:traceability`, () => emptyForm([]))
+  const [confirmOpen, setConfirmOpen] = useState(false)   // "Do you want to save?" popup
   const [saving, setSaving] = useState(false)
   const [saved, setSaved]   = useState(false)
   const [error, setError]   = useState('')
@@ -261,29 +263,60 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
     setForm(prev => {
       if (prev.date !== sharedBatchDate) return prev
       const prevRows = prev.rows || []
-      const synced = sharedBatches.map((b, i) => {
-        const existing = prevRows[i]
-        const tank = b.tank_type || ''
-        // Batch No. is FETCHED from the Process Job Card batch and always tracks
-        // it (there is no batch-no editor here, so it mirrors Process live).
-        // The stage tanks (Charge/HS/Finish) are PRE-FILLED from the Process tank
-        // but kept editable: once a value exists in the row we don't overwrite the
-        // operator's per-stage choice. The operator's time entries are preserved.
-        // A new batch (no existing row yet) starts fresh with its batch no. + tank
-        // pre-filled into all stage tank columns.
-        return existing
-          ? {
-              ...existing,
-              batch_no:    b.batch_no || existing.batch_no || '',
-              charge_tank: existing.charge_tank || tank,
-              hs_tank:     existing.hs_tank     || tank,
-              finish_tank: existing.finish_tank || tank,
-            }
-          : emptyRow(b.batch_no, b.tank_type)
+      const noOf = r => String((r && r.batch_no) ?? '').trim()
+
+      // Pair every Process batch with an EXISTING row by BATCH NUMBER (never by
+      // position — a position match put one batch's times on another batch's
+      // row whenever the Process list was reset, reordered or shortened).
+      const rowOfBatch = new Array(sharedBatches.length).fill(-1)   // batch idx → prevRows idx
+      const used = new Set()
+      const idxByNo = new Map()
+      prevRows.forEach((r, i) => { const n = noOf(r); if (n && !idxByNo.has(n)) idxByNo.set(n, i) })
+      sharedBatches.forEach((b, j) => {
+        const n = String(b.batch_no ?? '').trim()
+        const i = n ? idxByNo.get(n) : undefined
+        if (i !== undefined && !used.has(i)) { rowOfBatch[j] = i; used.add(i) }
       })
-      // keep any extra rows that hold entered data
-      const kept = prevRows.slice(synced.length).filter(rowHasEntries)
-      const newRows = [...synced, ...kept]
+      // A batch still unmatched (its number was just typed, or it has none yet)
+      // may adopt a row that is not claimed by any batch: first a row with no
+      // batch number, then — numbered batches only — a row with nothing entered.
+      // A row that holds entries and a DIFFERENT batch number is never re-labelled.
+      sharedBatches.forEach((b, j) => {
+        if (rowOfBatch[j] !== -1) return
+        const hasNo = String(b.batch_no ?? '').trim() !== ''
+        let pick = prevRows.findIndex((r, i) => !used.has(i) && noOf(r) === '')
+        if (pick === -1 && hasNo) pick = prevRows.findIndex((r, i) => !used.has(i) && !rowHasEntries(r))
+        if (pick !== -1) { rowOfBatch[j] = pick; used.add(pick) }
+      })
+
+      // Existing rows keep their ORDER. Operator entries are preserved.
+      // Batch No. is FETCHED from the Process batch; the stage tanks
+      // (Charge/HS/Finish) are PRE-FILLED from its tank but stay editable (an
+      // existing value is never overwritten). Rows claimed by no batch stay
+      // only when something was entered in them (the operator removes them
+      // with ✕); empty ones go.
+      const batchOfRow = new Map()
+      rowOfBatch.forEach((i, j) => { if (i !== -1) batchOfRow.set(i, sharedBatches[j]) })
+      const newRows = []
+      prevRows.forEach((existing, i) => {
+        const b = batchOfRow.get(i)
+        if (b) {
+          const tank = b.tank_type || ''
+          newRows.push({
+            ...existing,
+            batch_no:    b.batch_no || existing.batch_no || '',
+            charge_tank: existing.charge_tank || tank,
+            hs_tank:     existing.hs_tank     || tank,
+            finish_tank: existing.finish_tank || tank,
+          })
+        } else if (rowHasEntries(existing)) {
+          newRows.push(existing)
+        }
+      })
+      // A batch with no row yet starts fresh (batch no. + tank pre-filled), at the end.
+      rowOfBatch.forEach((i, j) => {
+        if (i === -1) newRows.push(emptyRow(sharedBatches[j].batch_no, sharedBatches[j].tank_type))
+      })
       return { ...prev, rows: newRows.length > 0 ? newRows : [emptyRow()] }
     })
   }, [sharedBatches, sharedBatches.length, sharedBatchDate, form.date, savedInfo])  // eslint-disable-line react-hooks/exhaustive-deps
@@ -366,6 +399,23 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
       if (!row.rows.every(r => r && r.id != null)) return null
       return { rows: row.rows, checked_by: row.checked_by || '', approved_by: row.approved_by || '' }
     },
+    // Rows are merged between operators by BATCH NUMBER (or their own id when
+    // there is none), never by position — so a row added/removed on one screen
+    // can no longer shift the other rows' entries up or down.
+    itemKey: r => {
+      const n = String((r && r.batch_no) ?? '').trim()
+      if (n) return 'b:' + n
+      return r && r.id != null ? 'i:' + r.id : null
+    },
+    // The shared copy vanishing is treated as "another operator saved" ONLY when
+    // the saved record really exists; otherwise the entered data is kept and
+    // shared again instead of the form being wiped.
+    confirmRemoteCleared: async date => {
+      if (!supabaseReady || !supabase) return false
+      const { data, error: e } = await supabase
+        .from('batch_traceability').select('id').eq('date', date).limit(1).maybeSingle()
+      return !e && !!data
+    },
     // Date changed: empty the rows so the new date's shared values load
     // instead of the previous date's being copied onto it.
     onDateSwitch: () => {
@@ -388,11 +438,24 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
   function removeRow(idx) {
     if (readOnly) return
     if (form.rows.length <= 1) return
+    const row = form.rows[idx]
+    if (rowHasEntries(row) &&
+        !window.confirm(`Batch ${row.batch_no || ''} has times entered. Remove this row?\nइस बैच में समय भरे हुए हैं। यह पंक्ति हटाएँ?`)) return
     setForm(p => ({ ...p, rows: p.rows.filter((_, i) => i !== idx) }))
   }
 
-  async function handleSubmit(e) {
+  // Save button / Enter: run the usual checks, then ASK before saving.
+  // "No" just closes the popup; the form is untouched and nothing is saved.
+  function handleSubmit(e) {
     e.preventDefault()
+    if (saving || readOnly) return
+    if (!supabaseReady) { setError('Supabase not configured.'); return }
+    if (!form.date) { setError('Select the date before saving.'); return }
+    setError('')
+    setConfirmOpen(true)
+  }
+
+  async function doSave() {
     if (readOnly) return
     if (!supabaseReady) { setError('Supabase not configured.'); return }
     if (!form.date) { setError('Select the date before saving.'); return }
@@ -455,6 +518,11 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
 
   return (
     <div className="bt-wrapper">
+      <ConfirmSaveDialog
+        open={confirmOpen}
+        onNo={() => setConfirmOpen(false)}
+        onYes={() => { setConfirmOpen(false); doSave() }}
+      />
       <div className="bt-title-bar">
         <div className="bt-title-main">
           Batch Traceability Records / <span className="bt-title-hi">बैच ट्रेसेबिलिटी रिकॉर्ड</span>

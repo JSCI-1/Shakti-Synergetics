@@ -1,0 +1,68 @@
+/* Confirm-before-save popup (Batch Operator). Mobile first. */
+.csd-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  background: rgba(0, 0, 0, 0.55);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.csd-box {
+  width: 100%;
+  max-width: 420px;
+  box-sizing: border-box;
+  background: #fff;
+  border-radius: 12px;
+  padding: 20px 18px 16px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35);
+  font-family: inherit;
+}
+
+.csd-title {
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #101828;
+  margin-bottom: 10px;
+}
+
+.csd-note {
+  font-size: 14px;
+  line-height: 1.45;
+  color: #475467;
+  margin-bottom: 18px;
+}
+
+.csd-hi { font-weight: inherit; }
+
+.csd-actions {
+  display: flex;
+  gap: 12px;
+}
+
+.csd-btn {
+  flex: 1 1 0;
+  min-height: 48px;               /* easy to tap on a phone */
+  padding: 10px 12px;
+  font-size: 16px;
+  font-weight: 700;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.csd-no  { background: #fff;    color: #344054; border-color: #98a2b3; }
+.csd-yes { background: #027a48; color: #fff;    border-color: #027a48; }
+.csd-btn:focus-visible { outline: 3px solid #1570ef; outline-offset: 2px; }
+
+@media (max-width: 360px) {
+  .csd-actions { flex-direction: column-reverse; }
+}
