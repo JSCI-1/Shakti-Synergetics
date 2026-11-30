@@ -16,10 +16,17 @@ function stamp12hr() {
   return new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true })
 }
 
+// '' / not a number → null; 0 and negatives are kept (Diff. can be 0 or negative)
+function numOrNull(v) {
+  const n = parseFloat(v)
+  return Number.isFinite(n) ? n : null
+}
+
 function emptyForm() {
   return {
     opening_bal: '', total_batches: '', closing_bal: '',
     slurry_consumed: '', production: '',
+    diff: '', cumulative_diff: '',   // entered by hand (no formula)
     prepared_by: '', qc_lab: '', store_dept: '',
     sanction_by: '', approved_by: '', timestamp: '',
   }
@@ -70,7 +77,6 @@ export default function SlurryConsumption() {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved]   = useState(false)
   const [error, setError]   = useState('')
-  const [prevCumDiff, setPrevCumDiff] = useState(0)
   const savedSnap = useRef('')   // canon() of today's already-saved record
   // Already saved: a report exists for the selected date (one per date) →
   // note + locked entry + Save blocked. Set by loadPrevCumDiff below.
@@ -85,21 +91,8 @@ export default function SlurryConsumption() {
 
   const set = (k, v) => setForm(p => ({ ...p, [k]: v }))
 
-  // Diff = Consumed − Production
-  const diff = useMemo(() => {
-    const c = parseFloat(form.slurry_consumed) || 0
-    const p = parseFloat(form.production) || 0
-    return (c || p) ? c - p : null
-  }, [form.slurry_consumed, form.production])
-
-  // Cumulative = all previous records' diffs + today's diff
-  const cumulativeDiff = useMemo(() => {
-    if (diff === null && prevCumDiff === 0) return null
-    return prevCumDiff + (diff || 0)
-  }, [prevCumDiff, diff])
-
-  // Load cumulative diff of the most recent record before today
-  // Formula: today's cumulative = previous record's cumulative_diff + today's diff
+  // Looks up whether the selected date is already saved (and loads it). Diff. and
+  // Cumulative Diff. are typed by the operator — nothing is calculated.
   const loadPrevCumDiff = useCallback(async () => {
     if (!supabaseReady || !entryDate) return
     const { data } = await supabase.from('slurry_consumption').select('rows, created_at')
@@ -111,16 +104,6 @@ export default function SlurryConsumption() {
       .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))[0]
     setSavedInfo(savedFor ? { created_at: savedFor.created_at } : null)
 
-    // Flatten, filter before the selected date, sort by date descending → take most recent
-    const all = data.flatMap(r => r.rows || [])
-      .filter(r => r.date && r.date < entryDate)
-      .sort((a, b) => a.date > b.date ? 1 : -1)
-
-    // Use the stored cumulative_diff of the most recent previous record
-    const lastRecord = all.length > 0 ? all[all.length - 1] : null
-    const prevCum = lastRecord ? (parseFloat(lastRecord.cumulative_diff) || 0) : 0
-    setPrevCumDiff(prevCum)
-
     // Pre-fill the selected date if already saved
     const existing = data.flatMap(r => r.rows || []).find(r => r.date === entryDate)
     if (existing) {
@@ -130,6 +113,8 @@ export default function SlurryConsumption() {
         closing_bal:     existing.closing_bal     != null ? String(existing.closing_bal)     : '',
         slurry_consumed: existing.slurry_consumed != null ? String(existing.slurry_consumed) : '',
         production:      existing.production      != null ? String(existing.production)      : '',
+        diff:            existing.diff            != null ? String(existing.diff)            : '',
+        cumulative_diff: existing.cumulative_diff != null ? String(existing.cumulative_diff) : '',
         prepared_by:     existing.prepared_by     || '',
         qc_lab:          existing.qc_lab          || '',
         store_dept:      existing.store_dept      || '',
@@ -152,7 +137,6 @@ export default function SlurryConsumption() {
     savedSnap.current = ''
     clearFormDraft()
     setSaved(false); setError('')
-    setPrevCumDiff(0)
     setSavedInfo(null)
     setEntryDateRaw(v)
   }
@@ -239,8 +223,8 @@ export default function SlurryConsumption() {
         closing_bal:     parseFloat(form.closing_bal)     || null,
         slurry_consumed: parseFloat(form.slurry_consumed) || null,
         production:      parseFloat(form.production)      || null,
-        diff,
-        cumulative_diff: cumulativeDiff,
+        diff:            numOrNull(form.diff),
+        cumulative_diff: numOrNull(form.cumulative_diff),
         prepared_by:     form.prepared_by,
         qc_lab:          form.qc_lab,
         store_dept:      form.store_dept,
@@ -323,8 +307,8 @@ export default function SlurryConsumption() {
               <td><input type="number" className="sc-input-num" placeholder="—" value={form.closing_bal}     onChange={e => set('closing_bal',     e.target.value)} /></td>
               <td><input type="number" className="sc-input-num" placeholder="—" value={form.slurry_consumed} onChange={e => set('slurry_consumed', e.target.value)} /></td>
               <td><input type="number" className="sc-input-num" placeholder="—" value={form.production}      onChange={e => set('production',      e.target.value)} /></td>
-              <td className="sc-calc-cell"><span className={`sc-calc-val ${cls(diff)}`}>{fmtD(diff)}</span></td>
-              <td className="sc-calc-cell"><span className={`sc-calc-val ${cls(cumulativeDiff)}`}>{fmtD(cumulativeDiff)}</span></td>
+              <td><input type="number" step="any" className="sc-input-num" placeholder="—" value={form.diff} onChange={e => set('diff', e.target.value)} /></td>
+              <td><input type="number" step="any" className="sc-input-num" placeholder="—" value={form.cumulative_diff} onChange={e => set('cumulative_diff', e.target.value)} /></td>
               <td><input className="sc-input-text" placeholder="—" value={form.prepared_by} onChange={e => set('prepared_by', e.target.value)} /></td>
               <td><input className="sc-input-text" placeholder="—" value={form.qc_lab}      onChange={e => set('qc_lab',      e.target.value)} /></td>
               <td><input className="sc-input-text" placeholder="—" value={form.store_dept}  onChange={e => set('store_dept',  e.target.value)} /></td>

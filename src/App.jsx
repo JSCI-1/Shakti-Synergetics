@@ -4,6 +4,7 @@ import Header from './components/Header.jsx'
 import TopNav from './components/TopNav.jsx'
 import LoginPage from './components/LoginPage.jsx'
 import ErrorBoundary from './components/ErrorBoundary.jsx'
+import AdminPanel from './AdminPanel.jsx'
 import './App.css'
 
 // Lazy-load every heavy section
@@ -63,6 +64,8 @@ export default function App() {
 
     // Check for an existing Supabase session
     supabase.auth.getSession().then(async ({ data: { session } }) => {
+      // (sessionGuard.js has already cleared the login if this is a new,
+      // duplicated or restored tab, so a session here is a real one.)
       if (session) {
         await loadProfile(session)
       }
@@ -86,8 +89,10 @@ export default function App() {
   }, [])  // eslint-disable-line react-hooks/exhaustive-deps
 
   async function loadProfile(session) {
-    const phone = session.user?.phone
-    if (!phone) return null
+    // Supabase stores the session phone without '+', app_users stores it with '+'
+    const rawPhone = session.user?.phone
+    if (!rawPhone) return null
+    const phone = rawPhone.startsWith('+') ? rawPhone : '+' + rawPhone
 
     const { data: profile } = await supabase
       .from('app_users')
@@ -135,10 +140,47 @@ export default function App() {
     // namespace is restored when they log back in. Only the auth session and
     // cached profile are cleared.
     localStorage.removeItem('jsci_user')
-    await supabase.auth.signOut()
+    // 'global' ends every login of this phone number, on every device/tab.
+    // If the server can't be reached, at least sign out this tab.
+    const { error } = await supabase.auth.signOut({ scope: 'global' })
+    if (error) await supabase.auth.signOut({ scope: 'local' })
     setUser(null)
     setActiveNav(null)
   }
+
+  // ── 2b. Signed out on another device → sign out here too ──
+  // Every 30 s, and whenever the tab comes back into view, ask the server
+  // whether this login is still valid. After a Sign out anywhere for this
+  // phone number, the server rejects it and this tab returns to the login page.
+  useEffect(() => {
+    if (!user || !supabaseReady) return
+    let busy = false
+    async function check() {
+      if (busy || document.visibilityState === 'hidden') return
+      busy = true
+      try {
+        const { error } = await supabase.auth.getUser()
+        // Only act on "login no longer valid" — not on network problems.
+        const status = error?.status
+        const code = String(error?.code || error?.message || '').toLowerCase()
+        if (error && (status === 401 || status === 403 || code.includes('session') || code.includes('jwt') || code.includes('not found'))) {
+          localStorage.removeItem('jsci_user')
+          await supabase.auth.signOut({ scope: 'local' })
+          setUser(null)
+          setActiveNav(null)
+        }
+      } catch { /* offline — try again later */ }
+      busy = false
+    }
+    const timer = setInterval(check, 30 * 1000)
+    document.addEventListener('visibilitychange', check)
+    window.addEventListener('focus', check)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', check)
+      window.removeEventListener('focus', check)
+    }
+  }, [user])
 
   // ── 3. Route guard — keep activeNav inside allowed tabs ──
   const allowedTabs = getAllowedTabs(user)
@@ -224,6 +266,11 @@ export default function App() {
       default:
         return null
     }
+  }
+
+  // Admins get the box layout; every other role keeps the normal tabbed app.
+  if (user.role === 'admin') {
+    return <AdminPanel user={user} onSignOut={handleSignOut} />
   }
 
   return (

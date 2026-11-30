@@ -1,10 +1,17 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import App from './App.jsx'
+import { initSessionGuard } from './sessionGuard.js'
 import './index.css'
 
-ReactDOM.createRoot(document.getElementById('root')).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>,
-)
+// The session rules must run before the Supabase client (imported by App)
+// reads the saved login, so App is loaded only after the guard.
+async function start() {
+  await initSessionGuard()
+  const { default: App } = await import('./App.jsx')
+  ReactDOM.createRoot(document.getElementById('root')).render(
+    <React.StrictMode>
+      <App />
+    </React.StrictMode>,
+  )
+}
+start()

@@ -1,0 +1,68 @@
+/* Page background matches the site (#f0ede8). Navy header and tinted cards follow the design mockup. */
+.adm { min-height: 100vh; background: #f0ede8; color: #14275a; }
+
+.adm-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 24px; background: #fff; color: #1a1a1a; border-bottom: 3px solid #b85c2c; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+.adm-brand { display: flex; align-items: center; gap: 12px; }
+.adm-brand-logo { width: 38px; height: 38px; object-fit: contain; border-radius: 8px; }
+.adm-brand-name { font-size: 20px; font-weight: 700; color: #1a1a1a; letter-spacing: .2px; }
+.adm-brand-name b { color: #b85c2c; font-weight: 700; }
+@media (max-width: 640px) { .adm-brand-logo { width: 32px; height: 32px; } .adm-brand-name { font-size: 17px; } }
+.adm-brand-tag { font-size: 12px; color: #b9c4e4; margin-top: 2px; }
+.adm-header-right { display: flex; align-items: center; gap: 14px; }
+.adm-user { font-size: 13px; font-weight: 600; color: #1a1a1a; background: #f0ede8; padding: 7px 14px; border-radius: 20px; }
+.adm-btn { padding: 7px 16px; border: 1px solid #b85c2c; border-radius: 20px; background: #b85c2c; color: #fff; font-weight: 600; font-size: 13px; cursor: pointer; }
+.adm-btn:hover { background: #9e4c22; border-color: #9e4c22; }
+
+
+.adm-main { max-width: 860px; margin: 0 auto; padding: 28px 20px 40px; }
+.adm-title-wrap { text-align: center; margin-bottom: 26px; }
+.adm-gear { font-size: 22px; color: #14275a; }
+.adm-title { margin: 2px 0; display: flex; align-items: center; justify-content: center; gap: 18px; font-size: 28px; font-weight: 800; }
+.adm-line { display: block; width: 90px; height: 1px; background: #b8bfd6; }
+.adm-sub { margin: 4px 0 0; color: #5c6a94; font-size: 15px; }
+
+/* Cards: two per row, last one centred */
+.adm-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; }
+.adm-card {
+  --c: #7c5cf0; --bg: #ece7ff;
+  flex: 0 0 calc(50% - 9px); box-sizing: border-box;
+  display: flex; align-items: center; gap: 16px; padding: 18px 20px; min-height: 84px;
+  background: linear-gradient(135deg, #fff 55%, var(--bg));
+  border: 1px solid #e6e2da; border-left: 5px solid var(--c); border-radius: 14px;
+  color: #14275a; font-size: 15px; font-weight: 700; text-align: left; cursor: pointer;
+  box-shadow: 0 3px 10px rgba(20,39,90,.08); transition: transform .15s, box-shadow .15s;
+}
+.adm-card:hover { transform: translateY(-2px); box-shadow: 0 8px 18px rgba(20,39,90,.14); }
+.adm-icon { flex: 0 0 auto; width: 46px; height: 46px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 22px; background: var(--bg); border: 2px solid var(--c); }
+.adm-label { flex: 1; line-height: 1.25; }
+.adm-arrow { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: var(--bg); color: #14275a; font-size: 16px; }
+
+.adm-purple { --c: #7c5cf0; --bg: #ece7ff; }
+.adm-green  { --c: #22b86a; --bg: #def6e8; }
+.adm-orange { --c: #f5a02a; --bg: #fdeed4; }
+.adm-blue   { --c: #3b6fe0; --bg: #e0e9fc; }
+.adm-red    { --c: #ee5a4a; --bg: #fde3df; }
+.adm-cyan   { --c: #26a9d8; --bg: #dcf1fa; }
+.adm-teal   { --c: #1fb58f; --bg: #d9f5ec; }
+
+.adm-mobile-foot { display: none; }
+
+/* Opened section */
+.adm-view { padding: 14px 20px; }
+.adm-back { border: 0; background: none; color: #14275a; font-size: 14px; font-weight: 600; cursor: pointer; padding: 6px 0; }
+.adm-view-title { margin: 6px 0 12px; font-size: 20px; }
+.adm-view-body { background: #fff; border: 1px solid #e0dbd4; border-radius: 12px; padding: 12px; overflow-x: auto; }
+.adm-empty { color: #888; padding: 1rem; margin: 0; }
+
+/* Mobile: one card per row, user + sign out in a footer bar */
+@media (max-width: 640px) {
+  .adm-header { padding: 12px 16px; }
+  .adm-header-right { display: none; }
+  .adm-main { padding: 18px 14px 90px; }
+  .adm-title { font-size: 22px; }
+  .adm-line { width: 40px; }
+  .adm-grid { gap: 12px; }
+  .adm-card { flex: 0 0 100%; min-height: 60px; padding: 12px 14px; }
+  .adm-icon { width: 38px; height: 38px; font-size: 18px; }
+  .adm-mobile-foot { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: #fff; border-top: 1px solid #e0dbd4; font-size: 13px; }
+}

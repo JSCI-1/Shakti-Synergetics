@@ -15,7 +15,6 @@ import {
 } from './dryerHistory.js'
 import './DryerSection.css'
 
-const DryerRecords = React.lazy(() => import('./DryerRecords.jsx'))
 
 
 const TIME_SLOTS = [
@@ -3713,32 +3712,6 @@ export default function DryerSection({ user }) {
             </span>
           </button>
 
-          {/* Records button — same width as dryer blocks but styled differently */}
-          <button
-            type="button"
-            className="dr-select-block dr-select-block-records"
-            onClick={() => setActiveTab('records')}
-          >
-            <span className="dr-select-block-text">
-              <span className="dr-select-block-en">📋 Records</span>
-              <span className="dr-select-block-hi">रिकॉर्ड देखें</span>
-            </span>
-          </button>
-        </div>
-      )}
-
-      {/* ── Records view ── */}
-      {activeTab === 'records' && (
-        <div className="dr-records-view">
-          <div className="dr-records-topbar">
-            <button type="button" className="dr-records-back-btn" onClick={goBack}>
-              ← Back / वापस
-            </button>
-            <span className="dr-records-title">Dryer Records / ड्रायर रिकॉर्ड</span>
-          </div>
-          <React.Suspense fallback={<div className="dr-records-loading">Loading records…</div>}>
-            <DryerRecords />
-          </React.Suspense>
         </div>
       )}
 
