@@ -8,6 +8,7 @@ import FormulaCalculator from './FormulaCalculator.jsx'
 import OverallResult from './OverallResult.jsx'
 import { useDraft, useUserId } from '../../utils/useDraft.js'
 import { supabase, supabaseReady } from '../../supabaseClient.js'
+import { buildQcEmailPayload } from './qcEmailReport.js'
 import './QualityCheck.css'
 
 // COA (Certificate of Analysis) sub-section — lazy so its tree only loads when
@@ -2362,6 +2363,26 @@ export default function QualityCheck({ user }) {
     }
   }
 
+  // Email the QC report (.xlsx) to the QC recipients after the final Save has
+  // succeeded. Fire-and-forget: a failure here (or in building the report) never
+  // blocks or changes the save flow. The Edge Function dedups identical reports
+  // and retries failed sends on its own.
+  function emailQcReport(tab, row) {
+    try {
+      if (!supabaseReady || !supabase || !row || !row.values) return
+      const payload = buildQcEmailPayload(
+        tab,
+        { ...row.values, tested_by: row.values.tested_by ?? row.tested_by },
+        { ipFormulaInputs },
+      )
+      if (!payload) return
+      Promise.resolve(supabase.functions.invoke('send-qc-email', { body: payload }))
+        .catch(() => { /* non-fatal — email failure never blocks the save */ })
+    } catch (err) {
+      console.warn('[QC email] skipped:', err)
+    }
+  }
+
   async function handlePrint() {
     // Save-before-print now covers all three tabs. The Finished Goods path
     // keeps its original per-(dryer,grade) behavior below; Raw Materials and
@@ -2441,6 +2462,7 @@ export default function QualityCheck({ user }) {
       }
 
       lastSavedSig.current = sig
+      emailQcReport(activeTab, row)   // email the report (Raw Material / In-Process) — fire-and-forget
       showSavedToast()
       handleReset()   // clear the whole form after a successful save
       return
@@ -2653,6 +2675,10 @@ export default function QualityCheck({ user }) {
     // here on the authoritative record is "done" and must NEVER be inserted again
     // by this component instance — regardless of whether finalization succeeds.
     lastSavedSig.current = sig
+
+    // Email the Finished Goods report (.xlsx). Sent right after the authoritative
+    // record is saved, independent of the shared-draft finalization below.
+    emailQcReport('fg', row)
 
     // Production → Activity live feed (Normal/Colour on Save; Export/OMRI are
     // already live). Independent of finalization. Push BEFORE any reset so the
