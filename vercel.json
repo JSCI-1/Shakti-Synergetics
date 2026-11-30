@@ -1,0 +1,33 @@
+{
+    "headers":  [
+                    {
+                        "source":  "/(.*)",
+                        "headers":  [
+                                        {
+                                            "key":  "Strict-Transport-Security",
+                                            "value":  "max-age=63072000; includeSubDomains"
+                                        },
+                                        {
+                                            "key":  "X-Content-Type-Options",
+                                            "value":  "nosniff"
+                                        },
+                                        {
+                                            "key":  "X-Frame-Options",
+                                            "value":  "DENY"
+                                        },
+                                        {
+                                            "key":  "Referrer-Policy",
+                                            "value":  "strict-origin-when-cross-origin"
+                                        },
+                                        {
+                                            "key":  "Permissions-Policy",
+                                            "value":  "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+                                        },
+                                        {
+                                            "key":  "Content-Security-Policy-Report-Only",
+                                            "value":  "default-src \u0027self\u0027; script-src \u0027self\u0027; style-src \u0027self\u0027 \u0027unsafe-inline\u0027; img-src \u0027self\u0027 data: blob:; font-src \u0027self\u0027 data:; connect-src \u0027self\u0027 https://ueslbvlmzulsoofyucac.supabase.co wss://ueslbvlmzulsoofyucac.supabase.co; frame-src \u0027self\u0027 blob: data:; frame-ancestors \u0027none\u0027; base-uri \u0027self\u0027; form-action \u0027self\u0027; object-src \u0027none\u0027"
+                                        }
+                                    ]
+                    }
+                ]
+}
