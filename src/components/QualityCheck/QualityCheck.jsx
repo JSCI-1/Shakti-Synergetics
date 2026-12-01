@@ -25,12 +25,9 @@ const TABS = [
 
 // ─────────────────────────────────────────────────────────────
 // Finished Goods live push to Production → Activity (qc_activity_draft).
-// ENABLED. The row only goes live once ALL required FG fields are entered
-// (see FG_ACTIVITY_REQUIRED_READY below) — no partial/incomplete row is
-// surfaced. The authoritative save (Print/Download → quality_control_records
-// → Google Sheets) is independent of this feed.
+// DISABLED — the new QC → Production Activity link replaces this.
 // ─────────────────────────────────────────────────────────────
-const FG_ACTIVITY_LIVE_PUSH_ENABLED = false   // replaced by the qc_live_activity mirror (migration 070)
+const FG_ACTIVITY_LIVE_PUSH_ENABLED = false
 
 // ─────────────────────────────────────────────────────────────
 // Live Google-Sheet sync for the repeated FG readings (Wet/Dry Sieve + Moisture
@@ -2181,7 +2178,7 @@ export default function QualityCheck({ user }) {
   }
 
   function handleReset() {
-    discardLive(activeTab)   // unsaved live Activity row disappears on reset
+    discardLiveActivity(activeTab)
     setResetKey(k => k + 1)
     // Clear captured per-field entry times for this tab so a fresh record
     // starts stamping from scratch.
@@ -2408,155 +2405,6 @@ export default function QualityCheck({ user }) {
     }
   }
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // LIVE MIRROR → Production > Activity (table: qc_live_activity, migration 070)
-  // ---------------------------------------------------------------------------
-  // While the chemist fills the Raw Material / In-Process / Finished Goods form,
-  // the form is mirrored to ONE row per record being entered, in the SAME
-  // `values` shape the final Save writes to quality_control_records. Production
-  // > Activity renders that row as the whole read-only form, live.
-  //   • first edit            → row created (saved = false)
-  //   • each later edit       → same row updated (debounced)
-  //   • final Save succeeds   → row marked saved = true (stays 36 h from then)
-  //   • Reset / cleared form  → unsaved row deleted immediately
-  //   • no edit for 12 hours  → Activity stops showing it (qc_live_cleanup())
-  // Nothing is pushed until the user actually edits a field this session, so a
-  // restored old draft never goes live by itself. Errors never block the form.
-  // ═══════════════════════════════════════════════════════════════════════════
-  const liveTouchedRef = useRef({})     // { [tab]: true once the user edited a field }
-  const liveTimerRef   = useRef(null)
-  const liveSigRef     = useRef('')
-  const pushLiveRef    = useRef(null)
-
-  function liveIdKey(tab) { return `qc-live-id:${uid}:${tab}` }
-  function newLiveId() {
-    try { if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID() } catch { /* fall through */ }
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
-      const r = Math.random() * 16 | 0
-      return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16)
-    })
-  }
-  function getLiveId(tab, create) {
-    try {
-      let id = localStorage.getItem(liveIdKey(tab))
-      if (!id && create) { id = newLiveId(); localStorage.setItem(liveIdKey(tab), id) }
-      return id || null
-    } catch { return null }
-  }
-  function clearLiveId(tab) { try { localStorage.removeItem(liveIdKey(tab)) } catch { /* ignore */ } }
-
-  function pushLive() {
-    if (!supabaseReady || !supabase) return
-    const tab = activeTab
-    if (tab !== 'rm' && tab !== 'ip' && tab !== 'fg') return
-    if (!liveTouchedRef.current[tab]) return
-    let row = null
-    try {
-      const captured = collectReportValues()
-      row = tab === 'fg' ? buildFgRow(captured) : buildRmIpRow(captured)
-      if (!row) return
-      const v = row.values || {}
-      const hasContent = String(v.batch_no ?? '').trim() !== '' ||
-        Object.values(captured).some(x => x !== '' && x != null)
-      if (!hasContent) return
-    } catch (err) {
-      console.warn('[QC Live] build skipped:', err)
-      return
-    }
-    const sig = tab + '|' + JSON.stringify(row.values)
-    if (sig === liveSigRef.current) return
-    const id = getLiveId(tab, true)
-    if (!id) return
-    liveSigRef.current = sig
-    supabase
-      .from('qc_live_activity')
-      .upsert({
-        id, tab,
-        tested_by: row.tested_by || userName || null,
-        values: row.values,
-        saved: false,
-        last_activity_at: new Date().toISOString(),
-      }, { onConflict: 'id' })
-      .then(({ error }) => {
-        if (error) { liveSigRef.current = ''; console.warn('[QC Live] push failed:', error.message, error) }
-      })
-  }
-  pushLiveRef.current = pushLive
-
-  function scheduleLive() {
-    clearTimeout(liveTimerRef.current)
-    liveTimerRef.current = setTimeout(() => { if (pushLiveRef.current) pushLiveRef.current() }, 800)
-  }
-
-  // Final Save succeeded → keep this record in Activity for 36 hours.
-  function markLiveSaved(tab, row) {
-    clearTimeout(liveTimerRef.current)
-    liveTouchedRef.current[tab] = false
-    liveSigRef.current = ''
-    if (!supabaseReady || !supabase || !row) return
-    const id = getLiveId(tab, true)
-    if (!id) return
-    clearLiveId(tab)
-    const nowIso = new Date().toISOString()
-    supabase
-      .from('qc_live_activity')
-      .upsert({
-        id, tab,
-        tested_by: row.tested_by || userName || null,
-        values: row.values,
-        saved: true,
-        saved_at: nowIso,
-        last_activity_at: nowIso,
-      }, { onConflict: 'id' })
-      .then(({ error }) => { if (error) console.warn('[QC Live] mark-saved failed:', error.message, error) })
-  }
-
-  // Reset / cleared form → remove its UNSAVED live row right away.
-  function discardLive(tab) {
-    clearTimeout(liveTimerRef.current)
-    liveTouchedRef.current[tab] = false
-    liveSigRef.current = ''
-    const id = getLiveId(tab, false)
-    if (!id) return
-    clearLiveId(tab)
-    if (!supabaseReady || !supabase) return
-    supabase.from('qc_live_activity').delete().eq('id', id).eq('saved', false)
-      .then(({ error }) => { if (error) console.warn('[QC Live] discard failed:', error.message, error) })
-  }
-
-  // Detect the chemist actually editing a field (header or form) → go live.
-  useEffect(() => {
-    const content = document.getElementById('qc-content')
-    const root = content ? content.parentElement : null
-    if (!root) return
-    function onEdit(e) {
-      const el = e.target
-      if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'SELECT' && el.tagName !== 'TEXTAREA')) return
-      liveTouchedRef.current[activeTab] = true
-      scheduleLive()
-    }
-    root.addEventListener('input', onEdit, true)
-    root.addEventListener('change', onEdit, true)
-    return () => {
-      root.removeEventListener('input', onEdit, true)
-      root.removeEventListener('change', onEdit, true)
-    }
-  }, [activeTab])  // eslint-disable-line react-hooks/exhaustive-deps
-
-  // State-driven changes (Record buttons, dropdowns, grade/dryer, header
-  // fields…) also refresh the live row once the user has started editing.
-  useEffect(() => {
-    if (!liveTouchedRef.current[activeTab]) return
-    scheduleLive()
-  }, [activeTab, rmDraft, ipDraft, fgDraft])  // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Best-effort housekeeping of expired live rows when the form opens.
-  useEffect(() => {
-    if (!supabaseReady || !supabase) return
-    Promise.resolve(supabase.rpc('qc_live_cleanup')).catch(() => { /* optional */ })
-    return () => clearTimeout(liveTimerRef.current)
-  }, [])
-
   // Builds the quality_control_records row for the Finished Goods tab from the
   // live DOM capture + FG draft state. Shared by the final Save and by the live
   // Production > Activity mirror so both carry EXACTLY the same record shape.
@@ -2602,12 +2450,44 @@ export default function QualityCheck({ user }) {
     // One row for quality_control_records. Only the ACTIVE dryer's values are
     // saved per click (values.dryer makes the record unambiguous); this keeps
     // saved == printed since the DOM reflects the active dryer only.
+    //
+    // Fill any blank formula-input flat keys (fg_sulphur__N, etc.) from state.
+    // collectReportValues() reads the DOM and can return '' for a controlled
+    // React input that hasn't rendered yet (e.g. on draft restore). The state
+    // in fgFormulaInputsByGrade is always up-to-date, so use it as a fallback
+    // so the live Activity mirror never shows blank formula inputs.
+    const stateInputs = fgFormulaInputsByGrade[fgGrade] || {}
+    // Build capturedFilled: only carry non-empty DOM values, then fill any
+    // missing keys from state. This prevents blank DOM reads (unrendered formula
+    // card on mount/draft-restore) from overwriting correct state values.
+    const capturedFilled = {}
+    Object.entries(captured).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') capturedFilled[k] = v
+    })
+    // Fill formula-input flat keys from fgFormulaInputsByGrade state.
+    Object.entries(stateInputs).forEach(([formulaId, vars]) => {
+      if (!vars || typeof vars !== 'object') return
+      Object.entries(vars).forEach(([varKey, val]) => {
+        const flatKey = `${formulaId}__${varKey}`
+        if ((capturedFilled[flatKey] === undefined || capturedFilled[flatKey] === null || capturedFilled[flatKey] === '') && val !== undefined && val !== null && val !== '') {
+          capturedFilled[flatKey] = val
+        }
+      })
+    })
+    // Fill blank formula result keys from latest computed state values.
+    if ((capturedFilled['fg_sulphur'] === undefined || capturedFilled['fg_sulphur'] === null || capturedFilled['fg_sulphur'] === '') && fgSulphurResult !== null) {
+      capturedFilled['fg_sulphur'] = String(fgSulphurResult)
+    }
+    if ((capturedFilled['fg_bulk'] === undefined || capturedFilled['fg_bulk'] === null || capturedFilled['fg_bulk'] === '') && fgBulkResult !== null) {
+      capturedFilled['fg_bulk'] = String(fgBulkResult)
+    }
+
     const row = {
       tab: 'fg',
       date: date || null,
       tested_by: testedBy || null,
       values: {
-        ...captured,
+        ...capturedFilled,
         date: date || null,
         shift: null,            // FG form has no shift input today — stored null for forward-compat
         batch_no: fgBatchNo || null,
@@ -2662,6 +2542,193 @@ export default function QualityCheck({ user }) {
     }
     return row
   }
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // QC ACTIVITY LIVE — push to qc_activity_live (migration 073)
+  // ---------------------------------------------------------------------------
+  // Pushes the current form state to qc_activity_live on every identity or
+  // value change while the operator types. Uses state only — no DOM reading.
+  // Dedup key: (uid, tab, batch_no, date, dryer). One row per operator per
+  // unique (tab, batch_no, date, dryer) combination.
+  //   • identity/value change → upsert (saved=false, updated_at=now)
+  //   • Save succeeds         → upsert (saved=true, saved_at=now)
+  //   • Reset / clear         → delete the unsaved row
+  //   • 12h idle unsaved      → cleaned up by qc_activity_live_cleanup()
+  //   • 36h after save        → cleaned up by qc_activity_live_cleanup()
+  // ═══════════════════════════════════════════════════════════════════════════
+
+  const liveTimerRef  = useRef(null)
+  const liveSigRef    = useRef({})   // { [key]: lastSig } — skip identical pushes
+
+  // Build a unique key for the current form state (tab + identity fields).
+  function liveKey(tab, batchNo, date_, dryer_) {
+    return `${tab}|${String(batchNo||'').trim()}|${String(date_||'').trim()}|${String(dryer_||'').trim()}`
+  }
+
+  // Build the values object from state only (no DOM).
+  function buildLiveValues(tab) {
+    try {
+      if (tab === 'fg') {
+        // FG: build from fgDraft state directly — formula inputs, susp log,
+        // sieve log, moisture log — same fields as buildFgRow but state-only.
+        const fgInputs = (fgDraft.fgFormulaInputsByGrade || {})[fgGrade] || {}
+        // Flatten formula inputs: { fg_sulphur: { N, BR, W } } → { fg_sulphur__N, fg_sulphur__BR, fg_sulphur__W }
+        const flatInputs = {}
+        Object.entries(fgInputs).forEach(([fid, vars]) => {
+          if (!vars || typeof vars !== 'object') return
+          Object.entries(vars).forEach(([vk, val]) => {
+            if (val !== undefined && val !== null && val !== '') flatInputs[`${fid}__${vk}`] = val
+          })
+        })
+        // Compute formula results from state inputs
+        const fgComputedResults = {}
+        if (fgSulphurResult !== null) fgComputedResults['fg_sulphur'] = String(fgSulphurResult)
+        if (fgBulkResult    !== null) fgComputedResults['fg_bulk']    = String(fgBulkResult)
+        return {
+          ...flatInputs,
+          ...fgComputedResults,
+          date:          date || null,
+          batch_no:      fgBatchNo || null,
+          product:       fgSelected || null,
+          grade:         uplGrade || null,
+          dryer:         fgDryer || null,
+          tested_by:     testedBy || null,
+          brand:         fgBrand || null,
+          fg_susp:       suspLog.length > 0 ? String(suspLog[suspLog.length - 1].result) : '',
+          fg_susp_sample_time: suspSampleTime || null,
+          fg_susp_bag_no:      suspBagNo || null,
+          fg_susp_log:         suspLog,
+          fg_moisture:   moistureLog.length > 0
+            ? String(moistureLog[moistureLog.length - 1].result)
+            : String((fgDraft.fgFormulaInputsByGrade || {})[fgGrade]?.fg_moisture ?? ''),
+          fg_moisture_log:  moistureLog,
+          fg_wetSieve_log:  Array.isArray(sieveLog.fg_wetSieve) ? sieveLog.fg_wetSieve : [],
+          fg_drySieve_log:  Array.isArray(sieveLog.fg_drySieve) ? sieveLog.fg_drySieve : [],
+          fg_formula_inputs: fgInputs,
+        }
+      } else {
+        // RM / IP: build from rmDraft / ipDraft state
+        const d = tab === 'rm' ? rmDraft : ipDraft
+        return {
+          date:          d.date || null,
+          batch_no:      tab === 'rm' ? (d.batchNo || null) : (d.batchNo || null),
+          tested_by:     d.testedBy || null,
+          material:      tab === 'rm' ? (d.selected || null) : null,
+          brand:         tab === 'rm' ? (d.brand || null) : null,
+          supplier_name: tab === 'rm' ? (d.supplierName || null) : null,
+          invoice_no:    tab === 'rm' ? (d.invoiceNo || null) : null,
+          time:          d.time || null,
+        }
+      }
+    } catch (e) {
+      console.warn('[QC Live] buildLiveValues failed:', e)
+      return null
+    }
+  }
+
+  function pushLiveActivity(tab) {
+    if (!supabaseReady || !supabase || !uid) return
+    const values = buildLiveValues(tab)
+    if (!values) return
+
+    const batchNo = String(values.batch_no || '').trim()
+    const date_   = String(values.date     || '').trim()
+    const dryer_  = tab === 'fg' ? String(values.dryer || '').trim() : ''
+    // Need at least batch_no OR date to be worth showing
+    if (!batchNo && !date_) return
+
+    const key = liveKey(tab, batchNo, date_, dryer_)
+    const sig = key + '|' + JSON.stringify(values)
+    if (liveSigRef.current[key] === sig) return   // nothing changed
+    liveSigRef.current[key] = sig
+
+    supabase.from('qc_activity_live').upsert({
+      uid,
+      tab,
+      batch_no: batchNo,
+      date:     date_,
+      dryer:    dryer_,
+      grade:    tab === 'fg' ? String(values.grade || '').trim() : '',
+      values,
+      saved:      false,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'uid,tab,batch_no,date,dryer' })
+      .then(({ error }) => {
+        if (error) {
+          liveSigRef.current[key] = ''   // allow retry
+          console.warn('[QC Live] push failed:', error.message)
+        }
+      })
+  }
+
+  function markLiveSaved(tab, row) {
+    if (!supabaseReady || !supabase || !uid || !row) return
+    const values = row.values || {}
+    const batchNo = String(values.batch_no || '').trim()
+    const date_   = String(values.date     || '').trim()
+    const dryer_  = tab === 'fg' ? String(values.dryer || '').trim() : ''
+    if (!batchNo && !date_) return
+    const nowIso = new Date().toISOString()
+    // Clear sig so the next unsaved push for a new batch is not blocked
+    const key = liveKey(tab, batchNo, date_, dryer_)
+    liveSigRef.current[key] = ''
+    supabase.from('qc_activity_live').upsert({
+      uid,
+      tab,
+      batch_no: batchNo,
+      date:     date_,
+      dryer:    dryer_,
+      grade:    tab === 'fg' ? String(values.grade || '').trim() : '',
+      values:   row.values,
+      saved:    true,
+      saved_at: nowIso,
+      updated_at: nowIso,
+    }, { onConflict: 'uid,tab,batch_no,date,dryer' })
+      .then(({ error }) => { if (error) console.warn('[QC Live] mark-saved failed:', error.message) })
+  }
+
+  function discardLiveActivity(tab) {
+    if (!supabaseReady || !supabase || !uid) return
+    const batchNo = tab === 'rm' ? (rmDraft?.batchNo || '') : tab === 'ip' ? (ipDraft?.batchNo || '') : (fgBatchNo || '')
+    const date_   = tab === 'rm' ? (rmDraft?.date   || '') : tab === 'ip' ? (ipDraft?.date   || '') : (date || '')
+    const dryer_  = tab === 'fg' ? String(fgDryer || '').trim() : ''
+    const key = liveKey(tab, batchNo, date_, dryer_)
+    liveSigRef.current[key] = ''
+    if (!batchNo && !date_) return
+    supabase.from('qc_activity_live')
+      .delete()
+      .eq('uid', uid).eq('tab', tab)
+      .eq('batch_no', batchNo).eq('date', date_).eq('dryer', dryer_)
+      .eq('saved', false)
+      .then(({ error }) => { if (error) console.warn('[QC Live] discard failed:', error.message) })
+  }
+
+  // Schedule a debounced push (800ms) for the active tab.
+  function scheduleLivePush(tab) {
+    clearTimeout(liveTimerRef.current)
+    liveTimerRef.current = setTimeout(() => pushLiveActivity(tab), 800)
+  }
+
+  // Push whenever identity or value-bearing state changes.
+  useEffect(() => {
+    scheduleLivePush('rm')
+  }, [rmDraft])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    scheduleLivePush('ip')
+  }, [ipDraft])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    scheduleLivePush('fg')
+  }, [fgDraft, fgDryer, uplGrade, fgBatchNo, date, suspLog, moistureLog, sieveLog,
+      fgSulphurResult, fgBulkResult, suspSampleTime, suspBagNo])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Housekeeping on mount.
+  useEffect(() => {
+    if (!supabaseReady || !supabase) return
+    supabase.rpc('qc_activity_live_cleanup').catch(() => {})
+    return () => clearTimeout(liveTimerRef.current)
+  }, [])  // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handlePrint() {
     // Save-before-print now covers all three tabs. The Finished Goods path
@@ -2742,7 +2809,7 @@ export default function QualityCheck({ user }) {
       }
 
       lastSavedSig.current = sig
-      markLiveSaved(activeTab, row)   // stays in Production > Activity for 36 h
+      markLiveSaved(activeTab, row)   // mark as saved in Production → Activity
       emailQcReport(activeTab, row)   // email the report (Raw Material / In-Process) — fire-and-forget
       showSavedToast()
       handleReset()   // clear the whole form after a successful save
@@ -2864,7 +2931,9 @@ export default function QualityCheck({ user }) {
     // here on the authoritative record is "done" and must NEVER be inserted again
     // by this component instance — regardless of whether finalization succeeds.
     lastSavedSig.current = sig
-    markLiveSaved('fg', row)   // stays in Production > Activity for 36 h
+
+    // Mark as saved in Production → Activity.
+    markLiveSaved('fg', row)
 
     // Email the Finished Goods report (.xlsx). Sent right after the authoritative
     // record is saved, independent of the shared-draft finalization below.
