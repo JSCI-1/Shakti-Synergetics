@@ -746,6 +746,12 @@ function FgDetail({ rawValues }) {
   const values = flattenFormulaInputs(rawValues)
 
   const product   = FINISHED_GOODS.find(p => p.id === values?.product)
+    // Fallback: qc_activity_draft stores the product label, not the id.
+    // Try matching by label so old feed entries don't show "Unknown product".
+    || FINISHED_GOODS.find(p => p.label === values?.product)
+    // Last resort: if the product field is missing but the record is FG, use
+    // the first (and only) product — Sulphur 80% WDG.
+    || (values?.product == null || values?.product === '' ? FINISHED_GOODS[0] : null)
   if (!product) return <div className="mr-msg">Unknown product</div>
 
   const uplGrade   = values.grade || null
