@@ -864,7 +864,13 @@ function FgDetail({ rawValues }) {
           if (test.id === 'fg_wetSieve' || test.id === 'fg_drySieve') {
             const nameOverride = tableGrade?.nameOverrides?.[test.id]
             const formula = nameOverride ? { ...test, name: nameOverride } : test
-            return <ReadonlySieve key={test.id} formula={formula} values={values} />
+            // Only Export and OMRI use the Record log flow for sieves. Every
+            // other grade (Normal, Colour, all company-table grades) shows a
+            // plain formula card — same as the live QC form.
+            const usesLog = (uplGrade === 'export' && test.id === 'fg_wetSieve') ||
+                            (uplGrade === 'omri')
+            if (usesLog) return <ReadonlySieve key={test.id} formula={formula} values={values} />
+            return <ReadonlyFormulaCard key={test.id} formula={formula} values={values} />
           }
           if (test.id === 'fg_susp') {
             return <ReadonlySuspLog key={test.id} values={values} />
