@@ -329,7 +329,7 @@ function ReadonlySuspLog({ values }) {
           {log.length === 0 ? (
             <div className="qc-sieve-log-empty">
               {single !== undefined && single !== null && single !== ''
-                ? `Single reading: ${single}%`
+                ? `No recorded entries. Result: ${single}%`
                 : 'No entries recorded.'}
             </div>
           ) : (

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { supabase, supabaseReady } from '../supabaseClient'
 import { formatDate } from '../utils/formatDate.js'
+import { evaluate } from '../utils/qualityUtils.js'
 import { QcRecordView } from './QualityCheck/MyRecords.jsx'
 import './QualityCheck/QualityCheck.css'
 import './QualityCheck/MyRecords.css'
@@ -293,11 +294,143 @@ function ActivityTable({ group }) {
   )
 }
 
-// Quality Control live card — the WHOLE read-only Quality Control form (same
-// layout as the website form / saved records, incl. Pass/Fail), mirrored live
-// from the chemist's screen. Unsaved entries stay visible while being edited
-// (12 h without any edit, then they drop off); once the chemist clicks the final
-// Save the card stays for 36 hours.
+// ── Original summary card for qc_activity_draft rows ─────────────────────────
+// These rows only carry a summary (batch, dryer, moisture, sieve, susp).
+// Restored exactly as it worked before the live-feed changes.
+const GRADE_LABEL = { normal: 'Normal', export: 'UPL Export', omri: 'UPL OMRI', colour: 'Colour' }
+
+function StatusTag({ status }) {
+  if (status === 'PASS') return <span className="qc-upl-pass">Pass</span>
+  if (status === 'FAIL') return <span className="qc-upl-fail">Fail</span>
+  return <span className="qc-upl-na">—</span>
+}
+
+function SieveLogTable({ title, log }) {
+  if (!log || !log.length) return null
+  return (
+    <div className="pa-qc-sieve">
+      <div className="pa-qc-sieve-title">{title}</div>
+      <div className="pa-table-scroll">
+        <table className="pa-qc-sieve-table">
+          <thead>
+            <tr><th>#</th><th>Micron</th><th>Result</th><th>Status</th><th>Sample Time</th><th>Bag No.</th><th>Time</th></tr>
+          </thead>
+          <tbody>
+            {log.map((e, i) => (
+              <tr key={i}>
+                <td>{i + 1}</td>
+                <td>{e.targetLabel || '—'}</td>
+                <td>{e.result ?? '—'}</td>
+                <td><StatusTag status={e.status} /></td>
+                <td>{e.sampleTime || '—'}</td>
+                <td>{e.bagNo || '—'}</td>
+                <td>{e.time || '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function moistureStatus(grade, e) {
+  if (grade !== 'export' && grade !== 'omri') return null
+  return evaluate(e && e.result, { type: 'range', min: 1.5, max: grade === 'omri' ? 2.3 : 2.2 })
+    || (e && (e.status === 'PASS' || e.status === 'FAIL') ? e.status : null)
+}
+
+function MoistureLogTable({ title, log, grade }) {
+  if (!log || !log.length) return null
+  const showStatus = grade === 'export' || grade === 'omri'
+  return (
+    <div className="pa-qc-sieve">
+      <div className="pa-qc-sieve-title">{title}</div>
+      <div className="pa-table-scroll">
+        <table className="pa-qc-sieve-table">
+          <thead>
+            <tr><th>#</th><th>Result</th>{showStatus && <th>Status</th>}<th>Sample Time</th><th>Bag No.</th><th>Time</th></tr>
+          </thead>
+          <tbody>
+            {log.map((e, i) => (
+              <tr key={i}>
+                <td>{i + 1}</td>
+                <td>{e.result ?? '—'}</td>
+                {showStatus && <td><StatusTag status={moistureStatus(grade, e)} /></td>}
+                <td>{e.sampleTime || '—'}</td>
+                <td>{e.bagNo || '—'}</td>
+                <td>{e.time || '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function QcCard({ row }) {
+  const header = [
+    'Quality Control — Finished Goods',
+    row.dryer,
+    GRADE_LABEL[row.grade] || row.grade,
+    formatDate(row.log_date),
+  ].filter(Boolean).join(' — ')
+  const wet   = row.wet_sieve_log  || []
+  const dry   = row.dry_sieve_log  || []
+  const moist = row.moisture_log   || []
+  const wentLiveAt  = row.went_live_at  ? new Date(row.went_live_at)  : null
+  const remainingMs = row.last_saved_at
+    ? EXPIRY_MS - (Date.now() - new Date(row.last_saved_at).getTime())
+    : 0
+  return (
+    <div className="pa-group pa-group-qc">
+      <div className="pa-group-header">
+        <span className="pa-group-title">
+          <span className="pa-group-icon" aria-hidden="true">🧪</span>
+          {header}
+        </span>
+        <span className="pa-24h-pill">🕐 Showing lasts upto 36 hours only</span>
+      </div>
+      <div className="pa-group-meta">
+        <span className="pa-meta-item">
+          <span className="pa-meta-k">Status</span>
+          <span className="pa-meta-v">Saved</span>
+        </span>
+        <span className="pa-meta-item">
+          <span className="pa-meta-k">Went live</span>
+          <span className="pa-meta-v">{wentLiveAt ? stamp12hr(wentLiveAt) : '—'}</span>
+        </span>
+        <span className="pa-meta-item">
+          <span className="pa-meta-k">Remaining</span>
+          <span className={`pa-meta-v pa-meta-remaining${remainingMs < 60 * 60 * 1000 ? ' pa-meta-remaining-low' : ''}`}>
+            {formatRemaining(remainingMs)}
+          </span>
+        </span>
+      </div>
+      <div className="pa-qc-body">
+        <div className="pa-qc-fields">
+          <div className="pa-qc-field"><span className="pa-qc-field-k">Batch No.</span><span className="pa-qc-field-v">{cellVal(row.batch_no)}</span></div>
+          <div className="pa-qc-field"><span className="pa-qc-field-k">Dryer</span><span className="pa-qc-field-v">{cellVal(row.dryer)}</span></div>
+          <div className="pa-qc-field"><span className="pa-qc-field-k">Product</span><span className="pa-qc-field-v">{cellVal(row.product)}</span></div>
+          <div className="pa-qc-field"><span className="pa-qc-field-k">Moisture (%)</span><span className="pa-qc-field-v">{cellVal(row.moisture_pct)}</span></div>
+          <div className="pa-qc-field"><span className="pa-qc-field-k">Suspensibility (%)</span><span className="pa-qc-field-v">{cellVal(row.suspensibility_pct)}</span></div>
+          <div className="pa-qc-field"><span className="pa-qc-field-k">Susp. Sample Time</span><span className="pa-qc-field-v">{cellVal(row.susp_sample_time)}</span></div>
+          <div className="pa-qc-field"><span className="pa-qc-field-k">Susp. Bag No.</span><span className="pa-qc-field-v">{cellVal(row.susp_bag_no)}</span></div>
+        </div>
+        {(wet.length > 0 || dry.length > 0 || moist.length > 0) && (
+          <div className="pa-qc-sieves">
+            <SieveLogTable title="Dry Sieve — recorded" log={dry} />
+            <SieveLogTable title="Wet Sieve — recorded" log={wet} />
+            <MoistureLogTable title="Moisture — recorded" log={moist} grade={row.grade} />
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+// ── New full-form card for qc_live_activity rows (has complete form data) ─────
 const QC_UNSAVED_MS = 12 * 60 * 60 * 1000
 const QC_TAB_LABEL = { rm: 'Raw Material', ip: 'In-Process', fg: 'Finished Goods' }
 
@@ -390,7 +523,7 @@ export default function ProductionActivity() {
 
     const cutoff12 = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString()
 
-    const [dryerRes, qcLiveRes, qcDraftRes] = await Promise.all([
+    const [dryerRes, qcLiveRes, qcDraftRes, qcRecordsRes] = await Promise.all([
       supabase
         .from('dryer_hourly_draft')
         .select('dryer_type, log_date, hour, shift, values, operator, last_saved_at')
@@ -401,14 +534,20 @@ export default function ProductionActivity() {
         .select('id, tab, tested_by, values, saved, saved_at, last_activity_at, created_at')
         .gt('last_activity_at', cutoff)
         .order('last_activity_at', { ascending: false }),
-      // Also read the old feed so entries that existed before the new code
-      // went live are still visible. Rows from qc_activity_draft are shown
-      // as "saved" cards (they were always FG and always required a Save).
+      // Old feed — summary only, used to show cards for entries before new code
       supabase
         .from('qc_activity_draft')
         .select('dryer, log_date, grade, product, batch_no, moisture_pct, moisture_log, suspensibility_pct, susp_sample_time, susp_bag_no, wet_sieve_log, dry_sieve_log, tested_by, went_live_at, last_saved_at')
         .gt('last_saved_at', cutoff12)
         .order('log_date', { ascending: false }),
+      // Saved records from the last 36 hours — has full form data including
+      // formula inputs. Used to fill in blank values on draft-sourced cards.
+      supabase
+        .from('quality_control_records')
+        .select('id, created_at, tab, tested_by, values')
+        .eq('tab', 'fg')
+        .gt('created_at', cutoff)
+        .order('created_at', { ascending: false }),
     ])
 
     if (dryerRes.error) {
@@ -426,39 +565,57 @@ export default function ProductionActivity() {
     if (qcLiveRes.error) {
       console.warn('[QC Activity] qc_live_activity fetch failed:', qcLiveRes.error.message, qcLiveRes.error)
     }
-    const liveRows = qcLiveRes.data || []
+    const liveRows = (qcLiveRes.data || []).map(r => ({ ...r, source: 'live' }))
+    const normalize = s => String(s || '').trim().toLowerCase()
+    const normalizeGrade = g => { const s = normalize(g); return (!s || s === 'normal') ? 'normal' : s }
     const liveKeys = new Set(liveRows.map(r => {
       const v = r.values || {}
-      return `${v.dryer || ''}|${v.date || ''}|${v.grade || 'normal'}|${v.batch_no || ''}`
+      return `${normalize(v.dryer)}|${normalize(v.date)}|${normalizeGrade(v.grade)}|${normalize(v.batch_no)}`
     }))
-    const draftRows = (qcDraftRes.data || []).map(a => {
-      const key = `${a.dryer || ''}|${a.log_date || ''}|${a.grade || 'normal'}|${a.batch_no || ''}`
-      if (liveKeys.has(key)) return null   // already in qc_live_activity
-      return {
-        id: key,
-        tab: 'fg',
-        tested_by: a.tested_by,
-        values: {
-          date:            a.log_date,
-          batch_no:        a.batch_no,
-          product:         a.product || 'sulphur80wdg',
-          grade:           a.grade === 'normal' ? null : a.grade,
-          dryer:           a.dryer,
-          tested_by:       a.tested_by,
-          fg_moisture:     a.moisture_pct != null ? String(a.moisture_pct) : '',
-          fg_moisture_log: Array.isArray(a.moisture_log) ? a.moisture_log : [],
-          fg_wetSieve_log: Array.isArray(a.wet_sieve_log) ? a.wet_sieve_log : [],
-          fg_drySieve_log: Array.isArray(a.dry_sieve_log) ? a.dry_sieve_log : [],
-          fg_susp:         a.suspensibility_pct != null ? String(a.suspensibility_pct) : '',
-          fg_susp_sample_time: a.susp_sample_time,
-          fg_susp_bag_no:  a.susp_bag_no,
-        },
-        saved: true,
-        saved_at: a.last_saved_at,
-        last_activity_at: a.last_saved_at,
-        created_at: a.went_live_at || a.last_saved_at,
+
+    // Build a lookup of saved records keyed by (dryer|date|grade|batch_no)
+    const savedByKey = {}
+    ;(qcRecordsRes.data || []).forEach(r => {
+      const v = r.values || {}
+      const key = `${normalize(v.dryer)}|${normalize(v.date)}|${normalizeGrade(v.grade)}|${normalize(v.batch_no)}`
+      if (!savedByKey[key]) savedByKey[key] = v
+    })
+
+    const draftRows = (qcDraftRes.data || []).filter(a => {
+      const key = `${normalize(a.dryer)}|${normalize(a.log_date)}|${normalizeGrade(a.grade)}|${normalize(a.batch_no)}`
+      return !liveKeys.has(key)
+    }).map(a => {
+      const draftKey = `${normalize(a.dryer)}|${normalize(a.log_date)}|${normalizeGrade(a.grade)}|${normalize(a.batch_no)}`
+      // Use the full saved record values if available, otherwise fall back to
+      // the summary fields from qc_activity_draft.
+      const savedVals = savedByKey[draftKey]
+      const values = savedVals ? savedVals : {
+        date:                a.log_date,
+        batch_no:            a.batch_no,
+        product:             a.product || 'sulphur80wdg',
+        grade:               (a.grade === 'normal' || !a.grade) ? null : a.grade,
+        dryer:               a.dryer,
+        tested_by:           a.tested_by,
+        fg_moisture:         a.moisture_pct != null ? String(a.moisture_pct) : '',
+        fg_moisture_log:     Array.isArray(a.moisture_log)  ? a.moisture_log  : [],
+        fg_wetSieve_log:     Array.isArray(a.wet_sieve_log) ? a.wet_sieve_log : [],
+        fg_drySieve_log:     Array.isArray(a.dry_sieve_log) ? a.dry_sieve_log : [],
+        fg_susp:             a.suspensibility_pct != null ? String(a.suspensibility_pct) : '',
+        fg_susp_sample_time: a.susp_sample_time || null,
+        fg_susp_bag_no:      a.susp_bag_no || null,
       }
-    }).filter(Boolean)
+      return {
+        id:               `draft|${a.dryer}|${a.log_date}|${a.grade}|${a.batch_no}`,
+        tab:              'fg',
+        tested_by:        a.tested_by,
+        values,
+        saved:            !!savedVals,
+        saved_at:         savedVals ? a.last_saved_at : null,
+        last_activity_at: a.last_saved_at,
+        created_at:       a.went_live_at || a.last_saved_at,
+        source:           'draft',
+      }
+    })
     setQcRows([...liveRows, ...draftRows])
     setLastUpdated(new Date())
     setLoading(false)
@@ -595,7 +752,7 @@ export default function ProductionActivity() {
           <div className="pa-status">No active Quality Control entries (live entries show while being entered; saved ones for 36 hours).</div>
         )}
         {open.qc && qcGroups.map(r => (
-          <QcLiveCard key={r.id} row={r} />
+          <QcLiveCard key={r.source === 'draft' ? `draft|${r.dryer}|${r.log_date}|${r.grade}|${r.batch_no}` : r.id} row={r} />
         ))}
       </section>
 
