@@ -15,12 +15,15 @@ import './QualityCheck.css'
 // COA (Certificate of Analysis) sub-section — lazy so its tree only loads when
 // the operator opens the COA tab. Self-contained; does not touch FG state.
 const CoaSection = React.lazy(() => import('./Coa/CoaSection.jsx'))
+// My Records sub-section — lazy so it only loads when the operator opens the tab.
+const MyRecords  = React.lazy(() => import('./MyRecords.jsx'))
 
 const TABS = [
   { key: 'rm',      label: 'Raw Materials',  labelHi: 'कच्चा माल'     },
   { key: 'ip',      label: 'In-Process',     labelHi: 'इन-प्रोसेस'    },
   { key: 'fg',      label: 'Finished Goods', labelHi: 'तैयार माल'     },
   { key: 'coa',     label: 'COA',            labelHi: 'सीओए'          },
+  { key: 'records', label: 'My Records',     labelHi: 'माझे रेकॉर्ड'  },
 ]
 
 // ─────────────────────────────────────────────────────────────
@@ -669,9 +672,6 @@ export default function QualityCheck({ user }) {
 
   // ── Active tab (persisted) ──
   const [activeTab, setActiveTab] = useDraft(`draft:${uid}:qc:activeTab`, 'rm')
-  // 'My Records' tab was removed — a saved draft pointing at it falls back to Raw Materials.
-  useEffect(() => { if (activeTab === 'records') setActiveTab('rm') }, [activeTab]) // eslint-disable-line react-hooks/exhaustive-deps
-
   // ── Per-tab draft state ──
   const [rmDraft, setRmDraft, clearRmDraft] = useDraft(`draft:${uid}:qc:rm`, {
     selected: RAW_MATERIALS[0].id,
@@ -4053,6 +4053,11 @@ export default function QualityCheck({ user }) {
         {activeTab === 'coa' && (
           <React.Suspense fallback={<div className="qc-picker-msg">Loading COA…</div>}>
             <CoaSection user={user} />
+          </React.Suspense>
+        )}
+        {activeTab === 'records' && (
+          <React.Suspense fallback={<div className="qc-picker-msg">Loading records…</div>}>
+            <MyRecords user={user} />
           </React.Suspense>
         )}
       </div>
