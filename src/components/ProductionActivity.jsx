@@ -370,6 +370,7 @@ function MoistureLogTable({ title, log, grade }) {
 }
 
 function QcCard({ row }) {
+  const [open, setOpen] = useState(false)
   const header = [
     'Quality Control — Finished Goods',
     row.dryer,
@@ -385,47 +386,54 @@ function QcCard({ row }) {
     : 0
   return (
     <div className="pa-group pa-group-qc">
-      <div className="pa-group-header">
+      <div className="pa-group-header" style={{ cursor: 'pointer' }} onClick={() => setOpen(o => !o)}>
         <span className="pa-group-title">
           <span className="pa-group-icon" aria-hidden="true">🧪</span>
           {header}
         </span>
-        <span className="pa-24h-pill">🕐 Showing lasts upto 36 hours only</span>
-      </div>
-      <div className="pa-group-meta">
-        <span className="pa-meta-item">
-          <span className="pa-meta-k">Status</span>
-          <span className="pa-meta-v">Saved</span>
-        </span>
-        <span className="pa-meta-item">
-          <span className="pa-meta-k">Went live</span>
-          <span className="pa-meta-v">{wentLiveAt ? stamp12hr(wentLiveAt) : '—'}</span>
-        </span>
-        <span className="pa-meta-item">
-          <span className="pa-meta-k">Remaining</span>
-          <span className={`pa-meta-v pa-meta-remaining${remainingMs < 60 * 60 * 1000 ? ' pa-meta-remaining-low' : ''}`}>
-            {formatRemaining(remainingMs)}
-          </span>
+        <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <span className="pa-24h-pill">🕐 Showing lasts upto 36 hours only</span>
+          <span style={{ fontSize: '0.85rem', color: '#555' }}>{open ? '▼' : '▶'}</span>
         </span>
       </div>
-      <div className="pa-qc-body">
-        <div className="pa-qc-fields">
-          <div className="pa-qc-field"><span className="pa-qc-field-k">Batch No.</span><span className="pa-qc-field-v">{cellVal(row.batch_no)}</span></div>
-          <div className="pa-qc-field"><span className="pa-qc-field-k">Dryer</span><span className="pa-qc-field-v">{cellVal(row.dryer)}</span></div>
-          <div className="pa-qc-field"><span className="pa-qc-field-k">Product</span><span className="pa-qc-field-v">{cellVal(row.product)}</span></div>
-          <div className="pa-qc-field"><span className="pa-qc-field-k">Moisture (%)</span><span className="pa-qc-field-v">{cellVal(row.moisture_pct)}</span></div>
-          <div className="pa-qc-field"><span className="pa-qc-field-k">Suspensibility (%)</span><span className="pa-qc-field-v">{cellVal(row.suspensibility_pct)}</span></div>
-          <div className="pa-qc-field"><span className="pa-qc-field-k">Susp. Sample Time</span><span className="pa-qc-field-v">{cellVal(row.susp_sample_time)}</span></div>
-          <div className="pa-qc-field"><span className="pa-qc-field-k">Susp. Bag No.</span><span className="pa-qc-field-v">{cellVal(row.susp_bag_no)}</span></div>
-        </div>
-        {(wet.length > 0 || dry.length > 0 || moist.length > 0) && (
-          <div className="pa-qc-sieves">
-            <SieveLogTable title="Dry Sieve — recorded" log={dry} />
-            <SieveLogTable title="Wet Sieve — recorded" log={wet} />
-            <MoistureLogTable title="Moisture — recorded" log={moist} grade={row.grade} />
+      {open && (
+        <>
+          <div className="pa-group-meta">
+            <span className="pa-meta-item">
+              <span className="pa-meta-k">Status</span>
+              <span className="pa-meta-v">Saved</span>
+            </span>
+            <span className="pa-meta-item">
+              <span className="pa-meta-k">Went live</span>
+              <span className="pa-meta-v">{wentLiveAt ? stamp12hr(wentLiveAt) : '—'}</span>
+            </span>
+            <span className="pa-meta-item">
+              <span className="pa-meta-k">Remaining</span>
+              <span className={`pa-meta-v pa-meta-remaining${remainingMs < 60 * 60 * 1000 ? ' pa-meta-remaining-low' : ''}`}>
+                {formatRemaining(remainingMs)}
+              </span>
+            </span>
           </div>
-        )}
-      </div>
+          <div className="pa-qc-body">
+            <div className="pa-qc-fields">
+              <div className="pa-qc-field"><span className="pa-qc-field-k">Batch No.</span><span className="pa-qc-field-v">{cellVal(row.batch_no)}</span></div>
+              <div className="pa-qc-field"><span className="pa-qc-field-k">Dryer</span><span className="pa-qc-field-v">{cellVal(row.dryer)}</span></div>
+              <div className="pa-qc-field"><span className="pa-qc-field-k">Product</span><span className="pa-qc-field-v">{cellVal(row.product)}</span></div>
+              <div className="pa-qc-field"><span className="pa-qc-field-k">Moisture (%)</span><span className="pa-qc-field-v">{cellVal(row.moisture_pct)}</span></div>
+              <div className="pa-qc-field"><span className="pa-qc-field-k">Suspensibility (%)</span><span className="pa-qc-field-v">{cellVal(row.suspensibility_pct)}</span></div>
+              <div className="pa-qc-field"><span className="pa-qc-field-k">Susp. Sample Time</span><span className="pa-qc-field-v">{cellVal(row.susp_sample_time)}</span></div>
+              <div className="pa-qc-field"><span className="pa-qc-field-k">Susp. Bag No.</span><span className="pa-qc-field-v">{cellVal(row.susp_bag_no)}</span></div>
+            </div>
+            {(wet.length > 0 || dry.length > 0 || moist.length > 0) && (
+              <div className="pa-qc-sieves">
+                <SieveLogTable title="Dry Sieve — recorded" log={dry} />
+                <SieveLogTable title="Wet Sieve — recorded" log={wet} />
+                <MoistureLogTable title="Moisture — recorded" log={moist} grade={row.grade} />
+              </div>
+            )}
+          </div>
+        </>
+      )}
     </div>
   )
 }
@@ -442,6 +450,7 @@ function qcLiveExpiresAt(r) {
 function isQcLiveActive(r) { return qcLiveExpiresAt(r) > Date.now() }
 
 function QcLiveCard({ row }) {
+  const [open, setOpen] = useState(false)
   const v = row.values || {}
   const remainingMs = qcLiveExpiresAt(row) - Date.now()
   const updated = row.last_activity_at ? new Date(row.last_activity_at) : null
@@ -454,40 +463,94 @@ function QcLiveCard({ row }) {
 
   return (
     <div className="pa-group pa-group-qc">
-      <div className="pa-group-header">
+      <div className="pa-group-header" style={{ cursor: 'pointer' }} onClick={() => setOpen(o => !o)}>
         <span className="pa-group-title">
           <span className="pa-group-icon" aria-hidden="true">🧪</span>
           {header}
         </span>
-        <span className="pa-24h-pill">
-          {row.saved ? '✅ Saved — shows for 36 hours' : '✏️ Being entered — live, not saved yet'}
-        </span>
-      </div>
-
-      <div className="pa-group-meta">
-        <span className="pa-meta-item">
-          <span className="pa-meta-k">Status</span>
-          <span className="pa-meta-v">{row.saved ? 'Saved' : 'Live (not saved)'}</span>
-        </span>
-        <span className="pa-meta-item">
-          <span className="pa-meta-k">{row.saved ? 'Saved at' : 'Last update'}</span>
-          <span className="pa-meta-v">{row.saved ? (savedAt ? stamp12hr(savedAt) : '—') : (updated ? stamp12hr(updated) : '—')}</span>
-        </span>
-        <span className="pa-meta-item">
-          <span className="pa-meta-k">Remaining</span>
-          <span className={`pa-meta-v pa-meta-remaining${remainingMs < 60 * 60 * 1000 ? ' pa-meta-remaining-low' : ''}`}>
-            {formatRemaining(remainingMs)}
+        <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <span className="pa-24h-pill">
+            {row.saved ? '✅ Saved — shows for 36 hours' : '✏️ Being entered — live, not saved yet'}
           </span>
+          <span style={{ fontSize: '0.85rem', color: '#555' }}>{open ? '▼' : '▶'}</span>
         </span>
       </div>
 
-      <QcRecordView record={{ id: row.id, tab: row.tab, tested_by: row.tested_by, values: v, created_at: row.saved_at || row.created_at }} />
+      {open && (
+        <>
+          <div className="pa-group-meta">
+            <span className="pa-meta-item">
+              <span className="pa-meta-k">Status</span>
+              <span className="pa-meta-v">{row.saved ? 'Saved' : 'Live (not saved)'}</span>
+            </span>
+            <span className="pa-meta-item">
+              <span className="pa-meta-k">{row.saved ? 'Saved at' : 'Last update'}</span>
+              <span className="pa-meta-v">{row.saved ? (savedAt ? stamp12hr(savedAt) : '—') : (updated ? stamp12hr(updated) : '—')}</span>
+            </span>
+            <span className="pa-meta-item">
+              <span className="pa-meta-k">Remaining</span>
+              <span className={`pa-meta-v pa-meta-remaining${remainingMs < 60 * 60 * 1000 ? ' pa-meta-remaining-low' : ''}`}>
+                {formatRemaining(remainingMs)}
+              </span>
+            </span>
+          </div>
+
+          <QcRecordView record={{ id: row.id, tab: row.tab, tested_by: row.tested_by, values: v, created_at: row.saved_at || row.created_at }} />
+        </>
+      )}
     </div>
   )
 }
-// Clickable heading of a record block (click to show / hide its 36-hour data).
-function BlockTitle({ open, onClick, count, children }) {
+// Per-dryer-group card with its own collapse toggle.
+function DryerGroupCard({ g }) {
+  const [open, setOpen] = useState(false)
+  const submittedAt = g.lastSavedAt ? new Date(g.lastSavedAt) : null
+  const remainingMs = submittedAt ? EXPIRY_MS - (Date.now() - submittedAt.getTime()) : 0
   return (
+    <div className={`pa-group pa-group-${g.dryerType}`}>
+      <div className="pa-group-header" style={{ cursor: 'pointer' }} onClick={() => setOpen(o => !o)}>
+        <span className="pa-group-title">
+          <span className="pa-group-icon" aria-hidden="true"></span>
+          {groupHeader(g)}
+        </span>
+        <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <span className="pa-24h-pill">🕐 Showing lasts upto 36 hours only</span>
+          <span style={{ fontSize: '0.85rem', color: '#555' }}>{open ? '▼' : '▶'}</span>
+        </span>
+      </div>
+
+      {open && (
+        <>
+          <div className="pa-group-meta">
+            <span className="pa-meta-item">
+              <span className="pa-meta-k">Batch No.</span>
+              <span className="pa-meta-v">{cellVal(g.batchNo)}</span>
+            </span>
+            <span className="pa-meta-item">
+              <span className="pa-meta-k">Shift</span>
+              <span className="pa-meta-v">{cellVal(g.shift)}</span>
+            </span>
+            <span className="pa-meta-item">
+              <span className="pa-meta-k">Submitted</span>
+              <span className="pa-meta-v">{submittedAt ? stamp12hr(submittedAt) : '—'}</span>
+            </span>
+            <span className="pa-meta-item">
+              <span className="pa-meta-k">Remaining</span>
+              <span className={`pa-meta-v pa-meta-remaining${remainingMs < 60 * 60 * 1000 ? ' pa-meta-remaining-low' : ''}`}>
+                {formatRemaining(remainingMs)}
+              </span>
+            </span>
+          </div>
+
+          <ActivityTable group={g} />
+        </>
+      )}
+    </div>
+  )
+}
+
+// Clickable heading of a record block (click to show / hide its 36-hour data).
+function BlockTitle({ open, onClick, count, children }) {  return (
     <h2 className="pa-block-title">
       <button type="button" className="pa-block-toggle" onClick={onClick} aria-expanded={open}>
         <span className="pa-block-caret" aria-hidden="true">{open ? '▼' : '▶'}</span>
@@ -703,45 +766,9 @@ export default function ProductionActivity() {
         <div className="pa-status">No active Dryer Operator entries in the last 36 hours.</div>
       )}
 
-      {open.dryer && groups.map(g => {
-        const submittedAt = g.lastSavedAt ? new Date(g.lastSavedAt) : null
-        const remainingMs = submittedAt ? EXPIRY_MS - (Date.now() - submittedAt.getTime()) : 0
-        return (
-          <div key={`${g.dryerType}|${g.date}`} className={`pa-group pa-group-${g.dryerType}`}>
-            <div className="pa-group-header">
-              <span className="pa-group-title">
-                <span className="pa-group-icon" aria-hidden="true"></span>
-                {groupHeader(g)}
-              </span>
-              <span className="pa-24h-pill">🕐 Showing lasts upto 36 hours only</span>
-            </div>
-
-            {/* Entry meta: batch no, submitted time, remaining time */}
-            <div className="pa-group-meta">
-              <span className="pa-meta-item">
-                <span className="pa-meta-k">Batch No.</span>
-                <span className="pa-meta-v">{cellVal(g.batchNo)}</span>
-              </span>
-              <span className="pa-meta-item">
-                <span className="pa-meta-k">Shift</span>
-                <span className="pa-meta-v">{cellVal(g.shift)}</span>
-              </span>
-              <span className="pa-meta-item">
-                <span className="pa-meta-k">Submitted</span>
-                <span className="pa-meta-v">{submittedAt ? stamp12hr(submittedAt) : '—'}</span>
-              </span>
-              <span className="pa-meta-item">
-                <span className="pa-meta-k">Remaining</span>
-                <span className={`pa-meta-v pa-meta-remaining${remainingMs < 60 * 60 * 1000 ? ' pa-meta-remaining-low' : ''}`}>
-                  {formatRemaining(remainingMs)}
-                </span>
-              </span>
-            </div>
-
-            <ActivityTable group={g} />
-          </div>
-        )
-      })}
+      {open.dryer && groups.map(g => (
+        <DryerGroupCard key={`${g.dryerType}|${g.date}`} g={g} />
+      ))}
 
       </section>
 

@@ -1153,7 +1153,7 @@ function boWriteJobCard_(ss, row, p) {
   var inputRows = Array.isArray(p.input_rows) ? p.input_rows : [];
 
   var date = fmtDate_(p.date);
-  var shift = valOrBlank_(p.shift);
+  var shift = valOrBlank_(p.shift) || boShiftFromTs_(row.record_ts);
   var operator = valOrBlank_(p.operator_name);
   var supervisor = valOrBlank_(p.supervisor);
   var manager = valOrBlank_(p.manager);
@@ -1441,6 +1441,20 @@ function boStyleTotalRows_(sh, visibleCols, prefix) {
 function boTankLabel_(v) {
   if (v === undefined || v === null || String(v).trim() === '') return '';
   return BO_TANK_LABELS[String(v)] || String(v);
+}
+
+// Derive 'Day' or 'Night' from a UTC ISO timestamp (uses IST = UTC+5:30).
+//   07:00–18:59 IST → 'Day'   (07:00 to before 19:00)
+//   19:00–06:59 IST → 'Night' (19:00 to before 07:00 next day)
+// Returns '' when the timestamp is missing or unparseable.
+function boShiftFromTs_(isoTs) {
+  if (!isoTs) return '';
+  var d = new Date(isoTs);
+  if (isNaN(d.getTime())) return '';
+  // IST offset: +5h 30m = 330 minutes
+  var istMinutes = d.getUTCHours() * 60 + d.getUTCMinutes() + 330;
+  var istHour = Math.floor((istMinutes % 1440) / 60);   // 0-23 in IST
+  return (istHour >= 7 && istHour < 19) ? 'Day' : 'Night';
 }
 
 // Normalise a website-captured time to hh:mm:ss AM/PM (hh:mm AM/PM when the

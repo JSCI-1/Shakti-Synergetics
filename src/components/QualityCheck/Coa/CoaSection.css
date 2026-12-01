@@ -334,6 +334,128 @@ textarea.coa-input { resize: vertical; min-height: 44px; }
   .coa-status { margin-left: 0; }
 }
 
+/* ── Batch Browser ───────────────────────────────────────────────────────── */
+.coa-bb {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border: 1px solid var(--coa-border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+/* Toggle button — full-width clickable header */
+.coa-bb-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  background: var(--coa-bg-soft);
+  border: none;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--coa-text);
+  text-align: left;
+  transition: background .15s;
+}
+.coa-bb-toggle:hover { background: #f1f5f9; }
+.coa-bb-caret { font-size: 11px; color: var(--coa-muted); width: 12px; }
+.coa-bb-hint {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--coa-muted);
+}
+
+/* Expanded panel body */
+.coa-bb-panel {
+  padding: 14px;
+  background: #fff;
+  border-top: 1px solid var(--coa-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.coa-bb-section-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  color: var(--coa-muted);
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--coa-border);
+}
+
+.coa-bb-empty {
+  font-size: 13px;
+  color: var(--coa-muted);
+  padding: 6px 0;
+}
+
+/* List of batch rows */
+.coa-bb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 220px;
+  overflow-y: auto;
+  border: 1px solid var(--coa-border);
+  border-radius: 8px;
+  background: var(--coa-bg-soft);
+}
+
+/* Individual batch row */
+.coa-bb-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--coa-border);
+  transition: background .12s;
+}
+.coa-bb-row:last-child { border-bottom: none; }
+.coa-bb-row:hover { background: #eff6ff; }
+
+.coa-bb-batchno {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--coa-text);
+  min-width: 110px;
+}
+.coa-bb-date {
+  font-size: 12px;
+  color: var(--coa-muted);
+  flex: 1;
+}
+
+/* Use button */
+.coa-bb-use {
+  margin-left: auto;
+  min-width: 60px;
+  color: var(--coa-primary);
+  border-color: #bfdbfe;
+  background: #eff6ff;
+}
+.coa-bb-use:hover:not(:disabled) { background: #dbeafe; border-color: var(--coa-primary); }
+.coa-bb-use-done {
+  color: #065f46;
+  background: #d1fae5;
+  border-color: #6ee7b7;
+}
+
+/* Date range bar */
+.coa-bb-range-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.coa-bb-date-input { width: auto; min-width: 140px; padding: 7px 10px; font-size: 13px; }
+.coa-bb-range-sep { font-size: 13px; color: var(--coa-muted); white-space: nowrap; }
+
 /* ── Create / History view tabs ──────────────────────────────────────────── */
 .coa-view-tabs {
   display: flex;

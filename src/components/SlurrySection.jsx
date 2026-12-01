@@ -14,6 +14,17 @@ const DEFAULT_INPUT_OPTIONS = [
   'Greensperse-Ca',
 ]
 
+// Auto-derive shift from the current IST time.
+//   07:00–18:59 → 'Day'   (morning 7 AM to evening 7 PM)
+//   19:00–06:59 → 'Night' (evening 7 PM to morning 7 AM)
+function autoShift() {
+  const hour = new Date().toLocaleString('en-IN', {
+    hour: 'numeric', hour12: false, timeZone: 'Asia/Kolkata',
+  })
+  const h = parseInt(hour, 10)
+  return (h >= 7 && h < 19) ? 'Day' : 'Night'
+}
+
 const BATCH_OPTIONS = [
   {
     group: 'Attrition Mills / अट्रिशन मिल्स',
@@ -688,7 +699,7 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
       .from('process_job_cards')
       .insert([{
         date:             form.date || null,
-        shift:            form.shift,
+        shift:            autoShift(),
         operator_name:    form.operator_name,
         batches:          batches,
         input_rows:       batches.flatMap(b =>
@@ -768,16 +779,12 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
             <label className="sl-label">
               Shift / <span className="sl-label-hi">पाली</span>
             </label>
-            <select
+            <input
               className="sl-input"
-              disabled={locked}
-              value={form.shift || ''}
-              onChange={e => set('shift', e.target.value)}
-            >
-              <option value="">— Select Shift —</option>
-              <option value="Day">Day / दिन</option>
-              <option value="Night">Night / रात</option>
-            </select>
+              readOnly
+              value={locked ? (form.shift || '—') : autoShift()}
+              style={{ background: '#f5f5f5', cursor: 'default' }}
+            />
           </div>
 
           <div className="sl-meta-field">
