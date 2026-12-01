@@ -231,12 +231,16 @@ var QC_FIELDS_FG = [
   ['fg_sulphur__W',    'Sulphur Content – W (sample weight) (g)'],
   ['fg_sulphur',       'Sulphur Content (%)'],
   // Suspensibility — inputs Sulphur Content, Sample Weight, N, BR, then result.
+  // With multiple readings the four input columns show comma-separated numbered
+  // values (1. 80.5,  2. 80.5) and the result column shows stacked lines.
   ['fg_susp__sulphurContent', 'Suspensibility – Sulphur Content (%)'],
   ['fg_susp__sampleWeight',   'Suspensibility – Sample Weight (g)'],
   ['fg_susp__N',       'Suspensibility – N (normality)'],
   ['fg_susp__BR',      'Suspensibility – BR (burette reading) (ml)'],
   ['fg_susp',          'Suspensibility (%)'],
-  // Suspensibility sample identity (entered under the BR row on the website).
+  // Suspensibility sample identity — kept in layout for existing data, no longer
+  // written for new multi-reading records (sample time/bag no. are inside the
+  // stacked result cell).
   ['fg_susp_sample_time', 'Suspensibility – Sample Time'],
   ['fg_susp_bag_no',      'Suspensibility – Bag No.'],
   // Moisture Content — single % value (no formula).
@@ -3737,6 +3741,130 @@ function buildFgSieveStack_(valueKey, logKey, vals, tsMap, kind) {
 }
 
 /**
+ * Finished Goods repeated SUSPENSIBILITY readings → stacked cells.
+ * Returns null when no log exists (single-value path stays as before).
+ * When a log exists:
+ *   inputs   → { sulphurContent, sampleWeight, N, BR } each as "1. v,  2. v,  3. v"
+ *   result   → stacked "#1  85.2  Sample: 10:30 AM  Bag: B12  —  10:31:05 AM" lines
+ * isoTimes come from each entry's isoTime field.
+ */
+function buildFgSuspStack_(vals) {
+  var arr = vals['fg_susp_log'];
+  if (typeof arr === 'string') { try { arr = JSON.parse(arr); } catch(e) { arr = null; } }
+  if (!arr || Object.prototype.toString.call(arr) !== '[object Array]' || arr.length === 0) return null;
+
+  var sc = [], sw = [], ns = [], br = [], valueLines = [], tsLines = [];
+  for (var i = 0; i < arr.length; i++) {
+    var e = arr[i] || {};
+    var no = i + 1;
+    sc.push(no + '. ' + coalesce_(e.sulphurContent));
+    sw.push(no + '. ' + coalesce_(e.sampleWeight));
+    ns.push(no + '. ' + coalesce_(e.N));
+    br.push(no + '. ' + coalesce_(e.BR));
+
+    var result  = coalesce_(e.result);
+    var sTime   = coalesce_(e.sampleTime);
+    var bagNo   = coalesce_(e.bagNo);
+    var parts   = ['#' + no, result];
+    if (sTime !== '') parts.push('Sample: ' + sTime);
+    if (bagNo !== '') parts.push('Bag: ' + bagNo);
+    valueLines.push(parts.join('  '));
+    tsLines.push(e.isoTime ? renderFieldTs_('qc_fg', e.isoTime) : '');
+  }
+
+  return {
+    sulphurContent: sc.join(',  '),
+    sampleWeight:   sw.join(',  '),
+    N:              ns.join(',  '),
+    BR:             br.join(',  '),
+    result: qcMergeSieveStack_({ value: valueLines.join(FG_SIEVE_LINE_SEP), ts: tsLines.join(FG_SIEVE_LINE_SEP) }),
+  };
+}
+
+/**
+ * PASS/FAIL for one Moisture reading — UPL Export (1.5–2.2) and UPL OMRI
+ * (1.5–2.3) ONLY; every other grade returns '' (no status, unchanged).
+ * Mirrors the website. Always recomputed from the result + grade so readings
+ * saved earlier without a stored status also get one; falls back to a stored
+ * status only if the result is not numeric.
+ */
+function fgMoistureStatus_(grade, result, storedStatus) {
+  if (grade !== 'export' && grade !== 'omri') return '';
+  var st = evaluateQc_(result, { type: 'range', min: 1.5, max: (grade === 'omri' ? 2.3 : 2.2) });
+  if (st) return st;
+  var s = String(coalesce_(storedStatus)).toUpperCase();
+  return (s === 'PASS' || s === 'FAIL') ? s : '';
+}
+
+/**
+ * ONE-TIME BACKFILL (run manually from the Apps Script editor):
+ * adds PASS/FAIL to the Moisture readings ALREADY written in the sheet, for
+ * the "FG - UPL Export" (1.5–2.2) and "FG - UPL OMRI" (1.5–2.3) tabs ONLY.
+ *
+ * It edits the existing Moisture Content cell in place. A reading line like
+ *   "#1  1.8  Sample: 10:30 AM  Bag: B12  —  10:31:05 AM"
+ * becomes
+ *   "#1  1.8  PASS  Sample: 10:30 AM  Bag: B12  —  10:31:05 AM"
+ * Nothing else is touched: no new column/row, no other cell, no other tab.
+ * Safe to run more than once — lines that already carry PASS/FAIL (and any
+ * line it can't read) are left exactly as they are. Returns a summary string.
+ */
+function backfillFgMoistureStatus() {
+  var cfg;
+  try { cfg = getConfig_(); }
+  catch (e) { Logger.log('[backfillFgMoistureStatus] ' + e.message); return 'Setup incomplete: ' + e.message; }
+
+  var qcSS = SpreadsheetApp.openById(cfg.SPREADSHEET_ID_QC);
+  var summary = [];
+  var grades = ['export', 'omri'];
+  for (var g = 0; g < grades.length; g++) {
+    var grade = grades[g];
+    var tabName = FG_GRADE_TABS[grade];
+    var sh = qcSS.getSheetByName(tabName);
+    if (!sh) { summary.push(tabName + ': tab not found'); continue; }
+
+    var layout = buildQcLayout_('qc_fg', grade);
+    var col = layout.valueCol[FG_MOISTURE_LOG[0]];
+    if (col === undefined) { summary.push(tabName + ': no Moisture column'); continue; }
+
+    var lastRow = sh.getLastRow();
+    if (lastRow < 2) { summary.push(tabName + ': no data rows'); continue; }
+
+    var rng = sh.getRange(2, col + 1, lastRow - 1, 1);
+    var vals = rng.getValues();
+    var maxV = (grade === 'omri') ? 2.3 : 2.2;
+    var rowsChanged = 0, linesChanged = 0;
+
+    for (var r = 0; r < vals.length; r++) {
+      var cell = vals[r][0];
+      if (typeof cell !== 'string' || cell === '') continue;
+      var lines = cell.split('\n');
+      var changed = false;
+      for (var i = 0; i < lines.length; i++) {
+        // "#N  <result>  rest…" — only stacked reading lines; skip any that
+        // already show PASS/FAIL right after the result.
+        var m = /^(#\d+  )(-?\d+(?:\.\d+)?)(.*)$/.exec(lines[i]);
+        if (!m) continue;
+        if (/^\s+(PASS|FAIL)(\s|$)/.test(m[3])) continue;
+        var st = evaluateQc_(m[2], { type: 'range', min: 1.5, max: maxV });
+        if (!st) continue;
+        lines[i] = m[1] + m[2] + '  ' + st + m[3];
+        changed = true;
+        linesChanged++;
+      }
+      if (changed) { vals[r][0] = lines.join('\n'); rowsChanged++; }
+    }
+
+    if (rowsChanged > 0) rng.setValues(vals);
+    summary.push(tabName + ': ' + rowsChanged + ' row(s), ' + linesChanged + ' reading(s) updated');
+  }
+
+  var out = '[backfillFgMoistureStatus] ' + summary.join(' | ');
+  Logger.log(out);
+  return out;
+}
+
+/**
  * Finished Goods repeated MOISTURE readings → stacked Value/Timestamp lines for
  * the single "Moisture Content" cell. Same pattern and guarantees as
  * buildFgSieveStack_ (deterministic, idempotent, IST-only times, never the
@@ -3749,6 +3877,7 @@ function buildFgSieveStack_(valueKey, logKey, vals, tsMap, kind) {
  *   kind   'qc_fg'
  */
 function buildFgMoistureStack_(vals, tsMap, kind) {
+  var grade = String(coalesce_(vals.grade)).toLowerCase();
   var valueKey = FG_MOISTURE_LOG[0];   // 'fg_moisture'
   var logKey   = FG_MOISTURE_LOG[1];   // 'fg_moisture_log'
   var arr = vals[logKey];
@@ -3767,6 +3896,9 @@ function buildFgMoistureStack_(vals, tsMap, kind) {
     var sTime  = coalesce_(e.sampleTime);
     var bagNo  = coalesce_(e.bagNo);
     var mParts = ['#' + no, result];
+    // PASS/FAIL beside the reading — UPL Export / OMRI ONLY (same as website).
+    var mSt = fgMoistureStatus_(grade, result, e.status);
+    if (mSt !== '') mParts.push(mSt);
     // Per-reading sample identity (entered on the website Record bar).
     if (sTime !== '') mParts.push('Sample: ' + sTime);
     if (bagNo !== '') mParts.push('Bag: ' + bagNo);
@@ -3956,6 +4088,13 @@ function writeQcSnapshot_(ss, tabName, kind, row) {
       vals.fg_moisture_log !== undefined && vals.fg_moisture_log !== null &&
       String(vals.fg_moisture_log) !== '' && String(vals.fg_moisture_log) !== '[]');
     if (isFgMoistureStacked) continue;   // handled by the moisture-stack writer below
+    // Suspensibility inputs + result are stacked below when a log exists.
+    // The four input keys and the result key are all skipped here in that case.
+    var isFgSuspStacked = (kind === 'qc_fg' &&
+      (fk === 'fg_susp' || fk === 'fg_susp__sulphurContent' || fk === 'fg_susp__sampleWeight' || fk === 'fg_susp__N' || fk === 'fg_susp__BR' || fk === 'fg_susp_sample_time' || fk === 'fg_susp_bag_no') &&
+      vals.fg_susp_log !== undefined && vals.fg_susp_log !== null &&
+      String(vals.fg_susp_log) !== '' && String(vals.fg_susp_log) !== '[]');
+    if (isFgSuspStacked) continue;   // handled by the susp-stack writer below
 
     var tsOwnedBySnapshot = (kind === 'qc_ip' || kind === 'qc_fg');
     if (hasVal) {
@@ -4014,6 +4153,21 @@ function writeQcSnapshot_(ss, tabName, kind, row) {
     var mStack = buildFgMoistureStack_(vals, tsMap, kind);
     if (mStack && layout.valueCol[FG_MOISTURE_LOG[0]] !== undefined) {
       existing[layout.valueCol[FG_MOISTURE_LOG[0]]] = qcMergeSieveStack_(mStack);
+    }
+    // Suspensibility multi-reading stack. When fg_susp_log has entries, write
+    // the four input columns as comma-separated numbered values and the result
+    // column as stacked "#N  result  Sample…  Bag…  —  time" lines.
+    var suspStack = buildFgSuspStack_(vals);
+    if (suspStack) {
+      var inputMap = { 'fg_susp__sulphurContent': suspStack.sulphurContent, 'fg_susp__sampleWeight': suspStack.sampleWeight, 'fg_susp__N': suspStack.N, 'fg_susp__BR': suspStack.BR };
+      for (var ik in inputMap) {
+        if (inputMap.hasOwnProperty(ik) && layout.valueCol[ik] !== undefined) {
+          existing[layout.valueCol[ik]] = inputMap[ik];
+        }
+      }
+      if (layout.valueCol['fg_susp'] !== undefined) {
+        existing[layout.valueCol['fg_susp']] = suspStack.result;
+      }
     }
   }
 
@@ -4445,7 +4599,8 @@ function writeFgMoistureReadings_(ss, tabName, row) {
     if (e.result === undefined || e.result === null || String(e.result) === '') continue;
     var no     = (e.reading_no !== undefined && e.reading_no !== null) ? e.reading_no : (i + 1);
     var result = coalesce_(e.result);
-    valueLines.push('#' + no + '  ' + result);
+    var mSt = fgMoistureStatus_(String(coalesce_(biz.grade)).toLowerCase(), result, e.status);
+    valueLines.push('#' + no + '  ' + result + (mSt !== '' ? '  ' + mSt : ''));
     // ALWAYS from ISO in IST — never a browser-local display string.
     tsLines.push(e.iso_time ? renderFieldTs_(kind, e.iso_time) : '');
   }

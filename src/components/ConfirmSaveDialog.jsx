@@ -15,7 +15,7 @@ import './ConfirmSaveDialog.css'
  * the dimmed area does nothing. Focus starts on "No" so a stray Enter /
  * double-tap cannot save by accident.
  */
-export default function ConfirmSaveDialog({ open, onYes, onNo }) {
+export default function ConfirmSaveDialog({ open, onYes, onNo, note }) {
   const noRef = useRef(null)
   const answered = useRef(false)
 
@@ -47,7 +47,8 @@ export default function ConfirmSaveDialog({ open, onYes, onNo }) {
           Do you want to save? / <span className="csd-hi">क्या आप सहेजना चाहते हैं?</span>
         </div>
         <div className="csd-note">
-          Once saved, this date's entry is locked and cannot be saved again. /{' '}
+          {note || "Once saved, this date's entry is locked and cannot be saved again."}{' '}
+          /{' '}
           <span className="csd-hi">सहेजने के बाद इस तारीख की प्रविष्टि लॉक हो जाएगी और दोबारा सहेजी नहीं जा सकेगी।</span>
         </div>
         <div className="csd-actions">

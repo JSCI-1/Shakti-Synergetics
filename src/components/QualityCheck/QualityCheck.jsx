@@ -9,6 +9,7 @@ import OverallResult from './OverallResult.jsx'
 import { useDraft, useUserId } from '../../utils/useDraft.js'
 import { supabase, supabaseReady } from '../../supabaseClient.js'
 import { buildQcEmailPayload } from './qcEmailReport.js'
+import ConfirmSaveDialog from '../ConfirmSaveDialog.jsx'
 import './QualityCheck.css'
 
 // COA (Certificate of Analysis) sub-section — lazy so its tree only loads when
@@ -29,7 +30,7 @@ const TABS = [
 // surfaced. The authoritative save (Print/Download → quality_control_records
 // → Google Sheets) is independent of this feed.
 // ─────────────────────────────────────────────────────────────
-const FG_ACTIVITY_LIVE_PUSH_ENABLED = true
+const FG_ACTIVITY_LIVE_PUSH_ENABLED = false   // replaced by the qc_live_activity mirror (migration 070)
 
 // ─────────────────────────────────────────────────────────────
 // Live Google-Sheet sync for the repeated FG readings (Wet/Dry Sieve + Moisture
@@ -712,6 +713,7 @@ export default function QualityCheck({ user }) {
     // mid-entry doesn't lose the fields).
     suspSampleTimeByGrade: {},              // shape: { [grade]: string }
     suspBagNoByGrade: {},                   // shape: { [grade]: string }
+    suspLogByGrade: {},                     // shape: { [grade]: [{ result, sulphurContent, sampleWeight, N, BR, sampleTime, bagNo, time, isoTime }] }
     // Per-grade, per-test Wet/Dry Sieve sample time + bag no. for the PLAIN
     // formula-card grades (non export/omri). shape: { [grade]: { [testId]: str } }
     sieveCardSampleTimeByGrade: {},
@@ -851,6 +853,7 @@ export default function QualityCheck({ user }) {
       fgFormulaInputsByGrade: {},   // clear Suspensibility (and any FG formula) inputs for the new batch
       suspSampleTimeByGrade: {},    // clear Suspensibility sample time for the new batch
       suspBagNoByGrade: {},         // clear Suspensibility bag no. for the new batch
+      suspLogByGrade: {},           // clear Suspensibility readings log for the new batch
       sieveCardSampleTimeByGrade: {}, // clear plain-card Wet/Dry Sieve sample time
       sieveCardBagNoByGrade: {},      // clear plain-card Wet/Dry Sieve bag no.
       // Time is per-batch → blank it for the new batch. (Date is kept for a
@@ -889,8 +892,10 @@ export default function QualityCheck({ user }) {
   // Persisted in draft so a page refresh does not lose the entered values.
   const suspSampleTimeByGrade = fgDraft.suspSampleTimeByGrade || {}
   const suspBagNoByGrade      = fgDraft.suspBagNoByGrade      || {}
+  const suspLogByGrade        = fgDraft.suspLogByGrade        || {}
   const suspSampleTime        = suspSampleTimeByGrade[fgGrade] || ''
   const suspBagNo             = suspBagNoByGrade[fgGrade]      || ''
+  const suspLog               = suspLogByGrade[fgGrade]        || []
   const setSuspSampleTime     = v => setFgDraft(p => {
     const grade = p.uplGrade || 'normal'
     const cur   = p.suspSampleTimeByGrade || {}
@@ -901,7 +906,18 @@ export default function QualityCheck({ user }) {
     const cur   = p.suspBagNoByGrade || {}
     return { ...p, suspBagNoByGrade: { ...cur, [grade]: v } }
   })
-
+  const addSuspEntry = entry => setFgDraft(p => {
+    const grade = p.uplGrade || 'normal'
+    const cur   = p.suspLogByGrade || {}
+    const curG  = cur[grade] || []
+    return { ...p, suspLogByGrade: { ...cur, [grade]: [...curG, entry] } }
+  })
+  const removeSuspEntry = idx => setFgDraft(p => {
+    const grade = p.uplGrade || 'normal'
+    const cur   = p.suspLogByGrade || {}
+    const curG  = cur[grade] || []
+    return { ...p, suspLogByGrade: { ...cur, [grade]: curG.filter((_, i) => i !== idx) } }
+  })
   // ── Wet/Dry Sieve Sample Time + Bag No. for PLAIN formula-card grades ───────
   // For UPL Export/OMRI, Wet/Dry Sieve use the Record-flow (per-reading sample
   // time/bag no. live inside each log entry). For every OTHER grade the sieve
@@ -1146,7 +1162,8 @@ export default function QualityCheck({ user }) {
       // can show EVERY reading as a table (like Wet/Dry Sieve), not just the
       // latest value. Each entry: { result, time, isoTime }.
       moisture_log: moistureReadings,
-      suspensibility_pct: override.susp !== undefined ? toNum(override.susp) : toNum(suspResult),
+      suspensibility_pct: override.susp !== undefined ? toNum(override.susp)
+        : (suspLog.length > 0 ? toNum(suspLog[suspLog.length - 1].result) : toNum(suspResult)),
       susp_sample_time: fgDraft.suspSampleTimeByGrade ? (fgDraft.suspSampleTimeByGrade[grade] || null) : null,
       susp_bag_no: fgDraft.suspBagNoByGrade ? (fgDraft.suspBagNoByGrade[grade] || null) : null,
       wet_sieve_log: override.wetLog ?? (log.fg_wetSieve || []),
@@ -1262,6 +1279,7 @@ export default function QualityCheck({ user }) {
       reading_no: i + 1,
       result:     e && e.result !== undefined && e.result !== null ? String(e.result) : '',
       iso_time:   e && e.isoTime ? e.isoTime : null,
+      ...(e && e.status ? { status: e.status } : {}),
     }))
 
     const row = {
@@ -1309,6 +1327,7 @@ export default function QualityCheck({ user }) {
   // close over setQcError / showSavedToast; declaring them later caused a
   // temporal-dead-zone crash that broke the whole QC page on load.
   const [qcSaving, setQcSaving] = useState(false)
+  const [qcConfirmOpen, setQcConfirmOpen] = useState(false)
   const [qcError, setQcError]   = useState('')
   const [qcSaved, setQcSaved]   = useState(false)   // "Data saved successfully" toast
   const lastSavedSig            = useRef('')
@@ -1894,7 +1913,7 @@ export default function QualityCheck({ user }) {
             'fg_wetSieve_log','fg_drySieve_log','fg_moisture_log','fg_formula_inputs','__ts',
             // Suspensibility + plain-card sieve sample time/bag no. restored
             // separately below.
-            'fg_susp_sample_time','fg_susp_bag_no',
+            'fg_susp_sample_time','fg_susp_bag_no','fg_susp_log',
             'fg_wetSieve_sample_time','fg_wetSieve_bag_no',
             'fg_drySieve_sample_time','fg_drySieve_bag_no',
           ])
@@ -1969,6 +1988,11 @@ export default function QualityCheck({ user }) {
           if (v.fg_susp_bag_no != null && v.fg_susp_bag_no !== '') {
             const cur = p.suspBagNoByGrade || {}
             next.suspBagNoByGrade = { ...cur, [grade]: v.fg_susp_bag_no }
+          }
+          // Restore Suspensibility readings log for this grade.
+          if (Array.isArray(v.fg_susp_log) && v.fg_susp_log.length > 0) {
+            const cur = p.suspLogByGrade || {}
+            next.suspLogByGrade = { ...cur, [grade]: v.fg_susp_log }
           }
           // Restore plain-card Wet/Dry Sieve Sample Time + Bag No. per test.
           const stNext = {}
@@ -2157,6 +2181,7 @@ export default function QualityCheck({ user }) {
   }
 
   function handleReset() {
+    discardLive(activeTab)   // unsaved live Activity row disappears on reset
     setResetKey(k => k + 1)
     // Clear captured per-field entry times for this tab so a fresh record
     // starts stamping from scratch.
@@ -2383,6 +2408,261 @@ export default function QualityCheck({ user }) {
     }
   }
 
+  // ═══════════════════════════════════════════════════════════════════════════
+  // LIVE MIRROR → Production > Activity (table: qc_live_activity, migration 070)
+  // ---------------------------------------------------------------------------
+  // While the chemist fills the Raw Material / In-Process / Finished Goods form,
+  // the form is mirrored to ONE row per record being entered, in the SAME
+  // `values` shape the final Save writes to quality_control_records. Production
+  // > Activity renders that row as the whole read-only form, live.
+  //   • first edit            → row created (saved = false)
+  //   • each later edit       → same row updated (debounced)
+  //   • final Save succeeds   → row marked saved = true (stays 36 h from then)
+  //   • Reset / cleared form  → unsaved row deleted immediately
+  //   • no edit for 12 hours  → Activity stops showing it (qc_live_cleanup())
+  // Nothing is pushed until the user actually edits a field this session, so a
+  // restored old draft never goes live by itself. Errors never block the form.
+  // ═══════════════════════════════════════════════════════════════════════════
+  const liveTouchedRef = useRef({})     // { [tab]: true once the user edited a field }
+  const liveTimerRef   = useRef(null)
+  const liveSigRef     = useRef('')
+  const pushLiveRef    = useRef(null)
+
+  function liveIdKey(tab) { return `qc-live-id:${uid}:${tab}` }
+  function newLiveId() {
+    try { if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID() } catch { /* fall through */ }
+    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+      const r = Math.random() * 16 | 0
+      return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16)
+    })
+  }
+  function getLiveId(tab, create) {
+    try {
+      let id = localStorage.getItem(liveIdKey(tab))
+      if (!id && create) { id = newLiveId(); localStorage.setItem(liveIdKey(tab), id) }
+      return id || null
+    } catch { return null }
+  }
+  function clearLiveId(tab) { try { localStorage.removeItem(liveIdKey(tab)) } catch { /* ignore */ } }
+
+  function pushLive() {
+    if (!supabaseReady || !supabase) return
+    const tab = activeTab
+    if (tab !== 'rm' && tab !== 'ip' && tab !== 'fg') return
+    if (!liveTouchedRef.current[tab]) return
+    let row = null
+    try {
+      const captured = collectReportValues()
+      row = tab === 'fg' ? buildFgRow(captured) : buildRmIpRow(captured)
+      if (!row) return
+      const v = row.values || {}
+      const hasContent = String(v.batch_no ?? '').trim() !== '' ||
+        Object.values(captured).some(x => x !== '' && x != null)
+      if (!hasContent) return
+    } catch (err) {
+      console.warn('[QC Live] build skipped:', err)
+      return
+    }
+    const sig = tab + '|' + JSON.stringify(row.values)
+    if (sig === liveSigRef.current) return
+    const id = getLiveId(tab, true)
+    if (!id) return
+    liveSigRef.current = sig
+    supabase
+      .from('qc_live_activity')
+      .upsert({
+        id, tab,
+        tested_by: row.tested_by || userName || null,
+        values: row.values,
+        saved: false,
+        last_activity_at: new Date().toISOString(),
+      }, { onConflict: 'id' })
+      .then(({ error }) => {
+        if (error) { liveSigRef.current = ''; console.warn('[QC Live] push failed:', error.message, error) }
+      })
+  }
+  pushLiveRef.current = pushLive
+
+  function scheduleLive() {
+    clearTimeout(liveTimerRef.current)
+    liveTimerRef.current = setTimeout(() => { if (pushLiveRef.current) pushLiveRef.current() }, 800)
+  }
+
+  // Final Save succeeded → keep this record in Activity for 36 hours.
+  function markLiveSaved(tab, row) {
+    clearTimeout(liveTimerRef.current)
+    liveTouchedRef.current[tab] = false
+    liveSigRef.current = ''
+    if (!supabaseReady || !supabase || !row) return
+    const id = getLiveId(tab, true)
+    if (!id) return
+    clearLiveId(tab)
+    const nowIso = new Date().toISOString()
+    supabase
+      .from('qc_live_activity')
+      .upsert({
+        id, tab,
+        tested_by: row.tested_by || userName || null,
+        values: row.values,
+        saved: true,
+        saved_at: nowIso,
+        last_activity_at: nowIso,
+      }, { onConflict: 'id' })
+      .then(({ error }) => { if (error) console.warn('[QC Live] mark-saved failed:', error.message, error) })
+  }
+
+  // Reset / cleared form → remove its UNSAVED live row right away.
+  function discardLive(tab) {
+    clearTimeout(liveTimerRef.current)
+    liveTouchedRef.current[tab] = false
+    liveSigRef.current = ''
+    const id = getLiveId(tab, false)
+    if (!id) return
+    clearLiveId(tab)
+    if (!supabaseReady || !supabase) return
+    supabase.from('qc_live_activity').delete().eq('id', id).eq('saved', false)
+      .then(({ error }) => { if (error) console.warn('[QC Live] discard failed:', error.message, error) })
+  }
+
+  // Detect the chemist actually editing a field (header or form) → go live.
+  useEffect(() => {
+    const content = document.getElementById('qc-content')
+    const root = content ? content.parentElement : null
+    if (!root) return
+    function onEdit(e) {
+      const el = e.target
+      if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'SELECT' && el.tagName !== 'TEXTAREA')) return
+      liveTouchedRef.current[activeTab] = true
+      scheduleLive()
+    }
+    root.addEventListener('input', onEdit, true)
+    root.addEventListener('change', onEdit, true)
+    return () => {
+      root.removeEventListener('input', onEdit, true)
+      root.removeEventListener('change', onEdit, true)
+    }
+  }, [activeTab])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // State-driven changes (Record buttons, dropdowns, grade/dryer, header
+  // fields…) also refresh the live row once the user has started editing.
+  useEffect(() => {
+    if (!liveTouchedRef.current[activeTab]) return
+    scheduleLive()
+  }, [activeTab, rmDraft, ipDraft, fgDraft])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Best-effort housekeeping of expired live rows when the form opens.
+  useEffect(() => {
+    if (!supabaseReady || !supabase) return
+    Promise.resolve(supabase.rpc('qc_live_cleanup')).catch(() => { /* optional */ })
+    return () => clearTimeout(liveTimerRef.current)
+  }, [])
+
+  // Builds the quality_control_records row for the Finished Goods tab from the
+  // live DOM capture + FG draft state. Shared by the final Save and by the live
+  // Production > Activity mirror so both carry EXACTLY the same record shape.
+  function buildFgRow(captured) {
+    // Repeated Wet/Dry Sieve readings for the ACTIVE grade. Each entry carries
+    // its own recorded time (entry.time, already an IST hh:mm AM/PM string) and
+    // the micron target label it was recorded against. Stored as arrays so the
+    // Google Sheet can lay each reading out as its OWN numbered value+Timestamp
+    // pair — repeated readings are never collapsed into one cell. The ISO entry
+    // times go into values.__ts under synthetic per-reading keys so each reading
+    // column shows its genuine recorded time (not the save moment).
+    const wetSieveLog = Array.isArray(sieveLog.fg_wetSieve) ? sieveLog.fg_wetSieve : []
+    const drySieveLog = Array.isArray(sieveLog.fg_drySieve) ? sieveLog.fg_drySieve : []
+    // Repeated Moisture Content readings for the ACTIVE grade (same shape as the
+    // sieve logs). Each entry carries its own IST display time + ISO time.
+    const moistureReadingsLog = Array.isArray(moistureLog) ? moistureLog : []
+
+    // Per-field FIRST-ENTRY times the capture listener recorded as the user
+    // typed (same source RM uses). Each FG field thus shows its genuine entry
+    // time instead of the single Print/Download moment.
+    const fgEntryTimes = collectFieldEntryTimes()
+
+    // Add a per-reading ISO timestamp for every recorded sieve reading, keyed
+    // so Code.gs can place it next to the matching numbered reading column.
+    // Prefer each entry's own isoTime (captured at Record time); fall back to
+    // the field's first-entry time only when an older entry lacks isoTime.
+    const sieveTs = {}
+    wetSieveLog.forEach((e, i) => {
+      const iso = e && e.isoTime ? e.isoTime : (fgEntryTimes.fg_wetSieve || null)
+      if (iso) sieveTs[`fg_wetSieve_reading_${i + 1}`] = iso
+    })
+    drySieveLog.forEach((e, i) => {
+      const iso = e && e.isoTime ? e.isoTime : (fgEntryTimes.fg_drySieve || null)
+      if (iso) sieveTs[`fg_drySieve_reading_${i + 1}`] = iso
+    })
+    // Per-reading ISO timestamps for each recorded Moisture reading, keyed so
+    // Code.gs places each next to its matching numbered reading line.
+    moistureReadingsLog.forEach((e, i) => {
+      const iso = e && e.isoTime ? e.isoTime : (fgEntryTimes.fg_moisture || null)
+      if (iso) sieveTs[`fg_moisture_reading_${i + 1}`] = iso
+    })
+
+    // One row for quality_control_records. Only the ACTIVE dryer's values are
+    // saved per click (values.dryer makes the record unambiguous); this keeps
+    // saved == printed since the DOM reflects the active dryer only.
+    const row = {
+      tab: 'fg',
+      date: date || null,
+      tested_by: testedBy || null,
+      values: {
+        ...captured,
+        date: date || null,
+        shift: null,            // FG form has no shift input today — stored null for forward-compat
+        batch_no: fgBatchNo || null,
+        brand: fgBrand || null,
+        product: fgSelected || null,
+        grade: uplGrade || null,
+        dryer: fgDryer,
+        // Repeated Wet/Dry Sieve readings (arrays; each { result, status, time,
+        // targetLabel, isoTime? }). The Google Sheet expands these into
+        // numbered reading columns so no reading is lost or overwritten.
+        fg_wetSieve_log: wetSieveLog,
+        fg_drySieve_log: drySieveLog,
+        // Repeated Moisture Content readings (array; each { result, time,
+        // isoTime }). The Google Sheet stacks these in the single Moisture cell
+        // exactly like the Wet/Dry Sieve cells. fg_moisture itself holds the
+        // LATEST recorded reading (or the un-recorded live input) so the summary
+        // and backward-compatible readers still see a value.
+        fg_moisture: (moistureReadingsLog.length
+          ? String(moistureReadingsLog[moistureReadingsLog.length - 1].result)
+          : String(fgValues.fg_moisture ?? captured.fg_moisture ?? '')),
+        fg_moisture_log: moistureReadingsLog,
+        // Formula-card INPUTS for the active grade (Sulphur Content, Suspensibility,
+        // etc.) keyed { [formulaId]: { [varKey]: val } }. Saved so reopening this
+        // batch can restore the raw inputs and the cards RECOMPUTE their result —
+        // otherwise only the computed result was kept and the cards showed blank.
+        fg_formula_inputs: (fgDraft.fgFormulaInputsByGrade && fgDraft.fgFormulaInputsByGrade[uplGrade || 'normal']) || {},
+        // Suspensibility Sample Time + Bag No. for the active grade (single
+        // values, not a per-reading log). Saved so they persist in the record
+        // and restore on reopening the batch.
+        fg_susp_sample_time: suspSampleTime || null,
+        fg_susp_bag_no: suspBagNo || null,
+        fg_susp_log: suspLog,
+        // fg_susp: use the last recorded reading's result if the log has entries,
+        // otherwise fall back to the live computed result (old single-reading path).
+        ...(suspLog.length > 0 ? {
+          fg_susp: String(suspLog[suspLog.length - 1].result),
+        } : {}),
+        // Plain-card Wet/Dry Sieve Sample Time + Bag No. for the active grade
+        // (non export/omri grades, where the sieve tests are plain formula cards
+        // with no per-reading Record log). Saved per test so they restore on
+        // reopening the batch.
+        fg_wetSieve_sample_time: getSieveCardSampleTime('fg_wetSieve') || null,
+        fg_wetSieve_bag_no: getSieveCardBagNo('fg_wetSieve') || null,
+        fg_drySieve_sample_time: getSieveCardSampleTime('fg_drySieve') || null,
+        fg_drySieve_bag_no: getSieveCardBagNo('fg_drySieve') || null,
+        // Per-field first-entry times (ISO) → the trigger uses these as
+        // field_entry_ts so each FG field (inputs + results) shows its REAL
+        // entry time, not the single save-moment time. Includes synthetic
+        // per-reading keys (fg_wetSieve_reading_N / fg_drySieve_reading_N).
+        __ts: { ...fgEntryTimes, ...sieveTs },
+      },
+    }
+    return row
+  }
+
   async function handlePrint() {
     // Save-before-print now covers all three tabs. The Finished Goods path
     // keeps its original per-(dryer,grade) behavior below; Raw Materials and
@@ -2462,6 +2742,7 @@ export default function QualityCheck({ user }) {
       }
 
       lastSavedSig.current = sig
+      markLiveSaved(activeTab, row)   // stays in Production > Activity for 36 h
       emailQcReport(activeTab, row)   // email the report (Raw Material / In-Process) — fire-and-forget
       showSavedToast()
       handleReset()   // clear the whole form after a successful save
@@ -2523,99 +2804,7 @@ export default function QualityCheck({ user }) {
     // so we can finalize exactly this batch's draft after a successful insert.
     const finalizeIdn = fgSharedIdentity()
 
-    // Repeated Wet/Dry Sieve readings for the ACTIVE grade. Each entry carries
-    // its own recorded time (entry.time, already an IST hh:mm AM/PM string) and
-    // the micron target label it was recorded against. Stored as arrays so the
-    // Google Sheet can lay each reading out as its OWN numbered value+Timestamp
-    // pair — repeated readings are never collapsed into one cell. The ISO entry
-    // times go into values.__ts under synthetic per-reading keys so each reading
-    // column shows its genuine recorded time (not the save moment).
-    const wetSieveLog = Array.isArray(sieveLog.fg_wetSieve) ? sieveLog.fg_wetSieve : []
-    const drySieveLog = Array.isArray(sieveLog.fg_drySieve) ? sieveLog.fg_drySieve : []
-    // Repeated Moisture Content readings for the ACTIVE grade (same shape as the
-    // sieve logs). Each entry carries its own IST display time + ISO time.
-    const moistureReadingsLog = Array.isArray(moistureLog) ? moistureLog : []
-
-    // Per-field FIRST-ENTRY times the capture listener recorded as the user
-    // typed (same source RM uses). Each FG field thus shows its genuine entry
-    // time instead of the single Print/Download moment.
-    const fgEntryTimes = collectFieldEntryTimes()
-
-    // Add a per-reading ISO timestamp for every recorded sieve reading, keyed
-    // so Code.gs can place it next to the matching numbered reading column.
-    // Prefer each entry's own isoTime (captured at Record time); fall back to
-    // the field's first-entry time only when an older entry lacks isoTime.
-    const sieveTs = {}
-    wetSieveLog.forEach((e, i) => {
-      const iso = e && e.isoTime ? e.isoTime : (fgEntryTimes.fg_wetSieve || null)
-      if (iso) sieveTs[`fg_wetSieve_reading_${i + 1}`] = iso
-    })
-    drySieveLog.forEach((e, i) => {
-      const iso = e && e.isoTime ? e.isoTime : (fgEntryTimes.fg_drySieve || null)
-      if (iso) sieveTs[`fg_drySieve_reading_${i + 1}`] = iso
-    })
-    // Per-reading ISO timestamps for each recorded Moisture reading, keyed so
-    // Code.gs places each next to its matching numbered reading line.
-    moistureReadingsLog.forEach((e, i) => {
-      const iso = e && e.isoTime ? e.isoTime : (fgEntryTimes.fg_moisture || null)
-      if (iso) sieveTs[`fg_moisture_reading_${i + 1}`] = iso
-    })
-
-    // One row for quality_control_records. Only the ACTIVE dryer's values are
-    // saved per click (values.dryer makes the record unambiguous); this keeps
-    // saved == printed since the DOM reflects the active dryer only.
-    const row = {
-      tab: 'fg',
-      date: date || null,
-      tested_by: testedBy || null,
-      values: {
-        ...captured,
-        date: date || null,
-        shift: null,            // FG form has no shift input today — stored null for forward-compat
-        batch_no: fgBatchNo || null,
-        brand: fgBrand || null,
-        product: fgSelected || null,
-        grade: uplGrade || null,
-        dryer: fgDryer,
-        // Repeated Wet/Dry Sieve readings (arrays; each { result, status, time,
-        // targetLabel, isoTime? }). The Google Sheet expands these into
-        // numbered reading columns so no reading is lost or overwritten.
-        fg_wetSieve_log: wetSieveLog,
-        fg_drySieve_log: drySieveLog,
-        // Repeated Moisture Content readings (array; each { result, time,
-        // isoTime }). The Google Sheet stacks these in the single Moisture cell
-        // exactly like the Wet/Dry Sieve cells. fg_moisture itself holds the
-        // LATEST recorded reading (or the un-recorded live input) so the summary
-        // and backward-compatible readers still see a value.
-        fg_moisture: (moistureReadingsLog.length
-          ? String(moistureReadingsLog[moistureReadingsLog.length - 1].result)
-          : String(fgValues.fg_moisture ?? captured.fg_moisture ?? '')),
-        fg_moisture_log: moistureReadingsLog,
-        // Formula-card INPUTS for the active grade (Sulphur Content, Suspensibility,
-        // etc.) keyed { [formulaId]: { [varKey]: val } }. Saved so reopening this
-        // batch can restore the raw inputs and the cards RECOMPUTE their result —
-        // otherwise only the computed result was kept and the cards showed blank.
-        fg_formula_inputs: (fgDraft.fgFormulaInputsByGrade && fgDraft.fgFormulaInputsByGrade[uplGrade || 'normal']) || {},
-        // Suspensibility Sample Time + Bag No. for the active grade (single
-        // values, not a per-reading log). Saved so they persist in the record
-        // and restore on reopening the batch.
-        fg_susp_sample_time: suspSampleTime || null,
-        fg_susp_bag_no: suspBagNo || null,
-        // Plain-card Wet/Dry Sieve Sample Time + Bag No. for the active grade
-        // (non export/omri grades, where the sieve tests are plain formula cards
-        // with no per-reading Record log). Saved per test so they restore on
-        // reopening the batch.
-        fg_wetSieve_sample_time: getSieveCardSampleTime('fg_wetSieve') || null,
-        fg_wetSieve_bag_no: getSieveCardBagNo('fg_wetSieve') || null,
-        fg_drySieve_sample_time: getSieveCardSampleTime('fg_drySieve') || null,
-        fg_drySieve_bag_no: getSieveCardBagNo('fg_drySieve') || null,
-        // Per-field first-entry times (ISO) → the trigger uses these as
-        // field_entry_ts so each FG field (inputs + results) shows its REAL
-        // entry time, not the single save-moment time. Includes synthetic
-        // per-reading keys (fg_wetSieve_reading_N / fg_drySieve_reading_N).
-        __ts: { ...fgEntryTimes, ...sieveTs },
-      },
-    }
+    const row = buildFgRow(captured)
 
     // Skip an identical immediate re-save (defence against double submit).
     const sig = JSON.stringify(row.values)
@@ -2675,6 +2864,7 @@ export default function QualityCheck({ user }) {
     // here on the authoritative record is "done" and must NEVER be inserted again
     // by this component instance — regardless of whether finalization succeeds.
     lastSavedSig.current = sig
+    markLiveSaved('fg', row)   // stays in Production > Activity for 36 h
 
     // Email the Finished Goods report (.xlsx). Sent right after the authoritative
     // record is saved, independent of the shared-draft finalization below.
@@ -3257,57 +3447,125 @@ export default function QualityCheck({ user }) {
               </div>
             )
           }
+          if (test.calcFn && test.id === 'fg_susp') {
+            // Suspensibility — recorded multiple times per batch, same UX as
+            // Moisture. The formula card computes the result from inputs; Record
+            // captures result + inputs + sample time + bag no. into the log and
+            // clears the card. Only result / sample time / bag no. / time are
+            // shown in the log table on screen. The four inputs are stored
+            // silently and go to the Google Sheet on Save.
+            const hasSuspRes = suspResult !== null && suspResult !== undefined && String(suspResult).trim() !== ''
+
+            function recordSusp() {
+              if (!hasSuspRes) return
+              const now    = new Date()
+              const time   = istClock(now)
+              const nowIso = now.toISOString()
+              // Capture current formula inputs silently before clearing.
+              const currentInputs = getFgFormulaInputs(test.id)
+              const entry = {
+                result:         String(suspResult),
+                sulphurContent: currentInputs.sulphurContent ?? '',
+                sampleWeight:   currentInputs.sampleWeight   ?? '',
+                N:              currentInputs.N               ?? '',
+                BR:             currentInputs.BR              ?? '',
+                sampleTime:     suspSampleTime || null,
+                bagNo:          suspBagNo      || null,
+                time,
+                isoTime: nowIso,
+              }
+              addSuspEntry(entry)
+              // Clear the formula card inputs, result and sample meta.
+              setFgFormulaInputs(test.id, {})
+              setSuspResult(null)
+              setSuspSampleTime('')
+              setSuspBagNo('')
+            }
+
+            return (
+              <div key={`${test.id}-${resetKey}`} className="qc-sieve-apply-wrap">
+                <div className="qc-sieve-apply-grid">
+                  <div className="qc-sieve-apply-formula">
+                    <FormulaCalculator
+                      formula={test}
+                      onResult={setSuspResult}
+                      storedInputs={getFgFormulaInputs(test.id)}
+                      onInputsChange={next => setFgFormulaInputs(test.id, next)}
+                    />
+                    {/* Sample Time + Bag No. + Record button */}
+                    <div className="qc-record-meta-row">
+                      <label className="qc-record-meta-label">Sample Time</label>
+                      <input type="text" className="qc-record-meta-input"
+                        placeholder="e.g. 10:30 AM"
+                        value={suspSampleTime}
+                        onChange={e => setSuspSampleTime(e.target.value)} />
+                      <label className="qc-record-meta-label">Bag No.</label>
+                      <input type="text" className="qc-record-meta-input"
+                        placeholder="e.g. B12"
+                        value={suspBagNo}
+                        onChange={e => setSuspBagNo(e.target.value)} />
+                      <button type="button" className="qc-sieve-apply-btn"
+                        disabled={!hasSuspRes}
+                        onClick={recordSusp}>
+                        + Record {hasSuspRes ? `(${suspResult})` : ''}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Recorded log — Result, Sample Time, Bag No., Time only */}
+                  <div className="qc-sieve-log">
+                    <div className="qc-sieve-log-title">Suspensibility — recorded</div>
+                    {suspLog.length === 0 ? (
+                      <div className="qc-sieve-log-empty">No entries yet.</div>
+                    ) : (
+                      <div className="qc-sieve-log-scroll">
+                        <table className="qc-sieve-log-table">
+                          <thead>
+                            <tr><th>#</th><th>Result (%)</th><th>Sample Time</th><th>Bag No.</th><th>Time</th><th></th></tr>
+                          </thead>
+                          <tbody>
+                            {suspLog.map((e, idx) => (
+                              <tr key={idx}>
+                                <td>{idx + 1}</td>
+                                <td>{e.result}</td>
+                                <td>{e.sampleTime || '—'}</td>
+                                <td>{e.bagNo || '—'}</td>
+                                <td>{e.time}</td>
+                                <td>
+                                  <button type="button" className="qc-sieve-log-del"
+                                    title="Remove" onClick={() => removeSuspEntry(idx)}>×</button>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          }
           if (test.calcFn) return (
             <FormulaCalculator
               key={`${test.id}-${resetKey}`}
-              // Parameter-table grades (ADMA, Lohiya, …) override the displayed
-              // card name for Wet Sieve to carry the spec text. Does not mutate
-              // the shared test definition, so other grades keep the original
-              // "Wet Sieve" name.
               formula={
                 tableGrade && tableGrade.nameOverrides[test.id]
                   ? { ...test, name: tableGrade.nameOverrides[test.id] }
                   : test
               }
               onResult={
-                test.id === 'fg_susp'
-                  ? setSuspResult
-                  // Grades that mirror the Sulphur result into a table row:
-                  // company parameter-table grades AND UPL Export/OMRI.
-                  : (test.id === 'fg_sulphur' && (tableGrade || uplGrade === 'export' || uplGrade === 'omri'))
+                (test.id === 'fg_sulphur' && (tableGrade || uplGrade === 'export' || uplGrade === 'omri'))
                   ? setFgSulphurResult
-                  // Sanaca / tableGrade grades mirror the Bulk Density result.
                   : (test.id === 'fg_bulk' && tableGrade)
                   ? setFgBulkResult
-                  // tableGrade grades mirror the Wet Sieve result live.
                   : (test.id === 'fg_wetSieve' && tableGrade)
                   ? (val => setSieveResult(p => ({ ...p, fg_wetSieve: val })))
                   : undefined
               }
-              // CONTROLLED: persist this card's inputs in the FG draft (per
-              // grade) so Suspensibility (and any FG formula) SURVIVES a refresh
-              // / relogin and is part of the shared draft.
               storedInputs={getFgFormulaInputs(test.id)}
               onInputsChange={next => setFgFormulaInputs(test.id, next)}
-              // Sample Time + Bag No. rendered INSIDE the card, directly under
-              // the last formula variable row. Attached to:
-              //   • Suspensibility (fg_susp) — all grades, persisted per-grade.
-              //   • Wet/Dry Sieve (fg_wetSieve / fg_drySieve) — for the PLAIN
-              //     formula-card grades (non export/omri). Export/OMRI use the
-              //     Record flow above, which carries per-reading sample time/bag
-              //     no., so they never reach this branch for the sieve tests.
-              // Every other formula card leaves extraFields undefined.
               extraFields={(() => {
-                if (test.id === 'fg_susp') {
-                  return (
-                    <SampleMetaRows
-                      sampleTime={suspSampleTime}
-                      bagNo={suspBagNo}
-                      onSampleTime={setSuspSampleTime}
-                      onBagNo={setSuspBagNo}
-                    />
-                  )
-                }
                 if (test.id === 'fg_wetSieve' || test.id === 'fg_drySieve') {
                   return (
                     <SampleMetaRows
@@ -3340,6 +3598,12 @@ export default function QualityCheck({ user }) {
                 result: String(mVal), time, isoTime: nowIso,
                 sampleTime: moistureSampleTime || null,
                 bagNo: moistureBagNo || null,
+              }
+              // Pass/Fail status stored on the reading for UPL Export / OMRI ONLY
+              // (so the Google Sheet prints it beside the value). Other grades
+              // carry no status, exactly as before.
+              if (uplGrade === 'export' || uplGrade === 'omri') {
+                entry.status = evaluate(mVal, { type: 'range', min: 1.5, max: uplGrade === 'omri' ? 2.3 : 2.2 }) || '—'
               }
               addMoistureEntry(entry)
               // Clear the live input AND sample time/bag no. so the next reading starts fresh.
@@ -3869,7 +4133,7 @@ export default function QualityCheck({ user }) {
         <button
           type="button"
           className="qc-print-btn"
-          onClick={handlePrint}
+          onClick={() => setQcConfirmOpen(true)}
           disabled={qcSaving || (activeTab === 'fg' && fgFinalizedByOther === fgSharedIdentityKey() && !!fgFinalizedByOther)}
         >
           {qcSaving ? 'Saving…' : 'Save'}
@@ -3879,6 +4143,13 @@ export default function QualityCheck({ user }) {
         </button>
       </div>
       )}
+
+      <ConfirmSaveDialog
+        open={qcConfirmOpen}
+        note="Once saved, this record is permanent and an email report is sent."
+        onYes={() => { setQcConfirmOpen(false); handlePrint() }}
+        onNo={() => setQcConfirmOpen(false)}
+      />
 
       {qcSaved && (
         <div className="qc-saved-toast" role="status" aria-live="polite">

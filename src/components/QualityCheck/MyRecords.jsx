@@ -8,6 +8,10 @@ import { UPL_GRADES, TABLE_GRADES } from '../../data/uplData.js'
 import { evaluate } from '../../utils/qualityUtils.js'
 import { overallResult } from './OverallResult.jsx'
 import OverallResult from './OverallResult.jsx'
+// Shared QC styles (.qc-*) used by the read-only record view. MyRecords is
+// lazy-loaded on its own from the Admin Panel, so it must import them itself
+// instead of relying on the Quality Control form having been opened first.
+import './QualityCheck.css'
 import './MyRecords.css'
 
 // ─────────────────────────────────────────────────────────────
@@ -285,6 +289,65 @@ function ReadonlyMoisture({ values, uplGrade }) {
                       </tr>
                     )
                   })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────
+// Read-only Suspensibility log (FG) — same layout as ReadonlyMoisture.
+// Shows Result, Sample Time, Bag No. and Time for each recorded reading.
+// Falls back to the single legacy value when no log exists.
+// ─────────────────────────────────────────────────────────────
+function ReadonlySuspLog({ values }) {
+  const log    = Array.isArray(values.fg_susp_log) ? values.fg_susp_log : []
+  const single = values.fg_susp
+
+  return (
+    <div className="qc-sieve-apply-wrap">
+      <div className="qc-sieve-apply-grid">
+        <div className="qc-sieve-apply-formula">
+          <div className="qc-moisture-card">
+            <div className="qc-moisture-name">Suspensibility</div>
+            <div className="qc-moisture-input-row">
+              <span className="mr-readonly-val">
+                {log.length > 0
+                  ? String(log[log.length - 1].result)
+                  : (single !== undefined && single !== null && single !== '' ? String(single) : '—')}
+              </span>
+              <span className="qc-unit">%</span>
+            </div>
+          </div>
+        </div>
+        <div className="qc-sieve-log">
+          <div className="qc-sieve-log-title">Suspensibility — recorded</div>
+          {log.length === 0 ? (
+            <div className="qc-sieve-log-empty">
+              {single !== undefined && single !== null && single !== ''
+                ? `Single reading: ${single}%`
+                : 'No entries recorded.'}
+            </div>
+          ) : (
+            <div className="qc-sieve-log-scroll">
+              <table className="qc-sieve-log-table">
+                <thead>
+                  <tr><th>#</th><th>Result (%)</th><th>Sample Time</th><th>Bag No.</th><th>Time</th></tr>
+                </thead>
+                <tbody>
+                  {log.map((e, i) => (
+                    <tr key={i}>
+                      <td>{i + 1}</td>
+                      <td>{e.result}</td>
+                      <td>{e.sampleTime || '—'}</td>
+                      <td>{e.bagNo || '—'}</td>
+                      <td>{e.time}</td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
             </div>
@@ -803,6 +866,9 @@ function FgDetail({ rawValues }) {
             const formula = nameOverride ? { ...test, name: nameOverride } : test
             return <ReadonlySieve key={test.id} formula={formula} values={values} />
           }
+          if (test.id === 'fg_susp') {
+            return <ReadonlySuspLog key={test.id} values={values} />
+          }
           if (test.calcFn) {
             const nameOverride = tableGrade?.nameOverrides?.[test.id]
             const formula = nameOverride ? { ...test, name: nameOverride } : test
@@ -874,6 +940,30 @@ function RecordDetail({ record, onBack }) {
   )
 }
 
+// ─────────────────────────────────────────────────────────────
+// QcRecordView — the same read-only form as RecordDetail, without the "Back"
+// bar. Used by Production > Activity to show a record live (RM / IP / FG).
+// ─────────────────────────────────────────────────────────────
+export function QcRecordView({ record }) {
+  const { tab, values } = record
+  const matTitle = getMaterialLabel(record)
+  return (
+    <div className="mr-detail">
+      <div className="mr-detail-title-bar">
+        <div className="qc-title-main" style={{ fontSize: 15 }}>
+          {tab === 'rm' ? 'Raw Materials' : tab === 'ip' ? 'In-Process' : 'Finished Goods'}
+          <span style={{ fontWeight: 400, fontSize: 13, color: '#f0c890' }}> › {matTitle}</span>
+        </div>
+      </div>
+      <BatchInfoStrip tab={tab} record={record} />
+      <div className="qc-content">
+        {tab === 'rm' && <RmDetail values={values} />}
+        {tab === 'ip' && <IpDetail values={values} />}
+        {tab === 'fg' && <FgDetail rawValues={values} />}
+      </div>
+    </div>
+  )
+}
 // ─────────────────────────────────────────────────────────────
 // RecordCard — list item
 // ─────────────────────────────────────────────────────────────
