@@ -388,7 +388,9 @@ export default function ProductionActivity() {
     }
     const cutoff = new Date(Date.now() - EXPIRY_MS).toISOString()
 
-    const [dryerRes, qcRes] = await Promise.all([
+    const cutoff12 = new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString()
+
+    const [dryerRes, qcLiveRes, qcDraftRes] = await Promise.all([
       supabase
         .from('dryer_hourly_draft')
         .select('dryer_type, log_date, hour, shift, values, operator, last_saved_at')
@@ -399,6 +401,14 @@ export default function ProductionActivity() {
         .select('id, tab, tested_by, values, saved, saved_at, last_activity_at, created_at')
         .gt('last_activity_at', cutoff)
         .order('last_activity_at', { ascending: false }),
+      // Also read the old feed so entries that existed before the new code
+      // went live are still visible. Rows from qc_activity_draft are shown
+      // as "saved" cards (they were always FG and always required a Save).
+      supabase
+        .from('qc_activity_draft')
+        .select('dryer, log_date, grade, product, batch_no, moisture_pct, moisture_log, suspensibility_pct, susp_sample_time, susp_bag_no, wet_sieve_log, dry_sieve_log, tested_by, went_live_at, last_saved_at')
+        .gt('last_saved_at', cutoff12)
+        .order('log_date', { ascending: false }),
     ])
 
     if (dryerRes.error) {
@@ -408,13 +418,49 @@ export default function ProductionActivity() {
       setRows(dryerRes.data || [])
       setLastUpdated(new Date())
     }
-    // QC feed is optional — a missing table / error must not break the dryer view,
-    // but log it so a missing migration 020 / RLS issue is diagnosable.
-    if (qcRes.error) {
-      console.warn('[QC Activity] fetch failed:', qcRes.error.message, qcRes.error)
-    } else {
-      setQcRows(qcRes.data || [])
+    // Merge qc_live_activity + qc_activity_draft into one list.
+    // qc_activity_draft rows are converted to the qc_live_activity shape so
+    // QcLiveCard can render them. They are always FG and always "saved".
+    // A draft row is skipped if qc_live_activity already has a row for the
+    // same batch (avoid duplicates after migration 071 runs).
+    if (qcLiveRes.error) {
+      console.warn('[QC Activity] qc_live_activity fetch failed:', qcLiveRes.error.message, qcLiveRes.error)
     }
+    const liveRows = qcLiveRes.data || []
+    const liveKeys = new Set(liveRows.map(r => {
+      const v = r.values || {}
+      return `${v.dryer || ''}|${v.date || ''}|${v.grade || 'normal'}|${v.batch_no || ''}`
+    }))
+    const draftRows = (qcDraftRes.data || []).map(a => {
+      const key = `${a.dryer || ''}|${a.log_date || ''}|${a.grade || 'normal'}|${a.batch_no || ''}`
+      if (liveKeys.has(key)) return null   // already in qc_live_activity
+      return {
+        id: key,
+        tab: 'fg',
+        tested_by: a.tested_by,
+        values: {
+          date:            a.log_date,
+          batch_no:        a.batch_no,
+          product:         a.product || 'sulphur80wdg',
+          grade:           a.grade === 'normal' ? null : a.grade,
+          dryer:           a.dryer,
+          tested_by:       a.tested_by,
+          fg_moisture:     a.moisture_pct != null ? String(a.moisture_pct) : '',
+          fg_moisture_log: Array.isArray(a.moisture_log) ? a.moisture_log : [],
+          fg_wetSieve_log: Array.isArray(a.wet_sieve_log) ? a.wet_sieve_log : [],
+          fg_drySieve_log: Array.isArray(a.dry_sieve_log) ? a.dry_sieve_log : [],
+          fg_susp:         a.suspensibility_pct != null ? String(a.suspensibility_pct) : '',
+          fg_susp_sample_time: a.susp_sample_time,
+          fg_susp_bag_no:  a.susp_bag_no,
+        },
+        saved: true,
+        saved_at: a.last_saved_at,
+        last_activity_at: a.last_saved_at,
+        created_at: a.went_live_at || a.last_saved_at,
+      }
+    }).filter(Boolean)
+    setQcRows([...liveRows, ...draftRows])
+    setLastUpdated(new Date())
     setLoading(false)
   }, [])
 
@@ -434,6 +480,11 @@ export default function ProductionActivity() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'qc_live_activity' },
+        () => { fetchRows() }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'qc_activity_draft' },
         () => { fetchRows() }
       )
       .subscribe()
