@@ -1798,6 +1798,18 @@ export default function QualityCheck({ user }) {
     return () => clearTimeout(t)
   }, [activeTab, fgDryer, fgDraft.date, fgDraft.uplGrade, fgDraft.batchNo, fgMoistureVal, moistureLogSig, wetSieveLogSig, drySieveLogSig, suspResult, suspSampleTime, suspBagNo])  // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Restore suspResult from the last log entry on mount / grade / dryer change
+  // so the Pass/Fail field is populated after a page reload.
+  useEffect(() => {
+    if (suspLog.length > 0) {
+      const last = suspLog[suspLog.length - 1]
+      const v = parseFloat(last.result)
+      if (!isNaN(v)) setSuspResult(v)
+    } else {
+      setSuspResult(null)
+    }
+  }, [fgGrade, fgDryer, fgDraft.batchNo, fgDraft.date])  // eslint-disable-line react-hooks/exhaustive-deps
+
   // Suspensibility is OPTIONAL for the readiness gate (it does not make a row go
   // live on its own), but when the chemist DOES enter it, it should appear on
   // the live Activity card. The main debounced effect above only auto-pushes for
@@ -3475,9 +3487,11 @@ export default function QualityCheck({ user }) {
                 isoTime: nowIso,
               }
               addSuspEntry(entry)
-              // Clear the formula card inputs, result and sample meta.
+              // Clear the formula card inputs and sample meta, but keep
+              // suspResult as the last recorded value so the Pass/Fail field
+              // below always reflects the latest reading.
               setFgFormulaInputs(test.id, {})
-              setSuspResult(null)
+              setSuspResult(parseFloat(entry.result) ?? null)
               setSuspSampleTime('')
               setSuspBagNo('')
             }
