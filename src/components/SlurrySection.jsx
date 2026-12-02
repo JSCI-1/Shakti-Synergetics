@@ -45,7 +45,9 @@ const BATCH_OPTIONS = [
 // ─── helpers ────────────────────────────────────────────────
 
 function todayISO() {
-  return new Date().toISOString().slice(0, 10)
+  // Asia/Kolkata date, so the card is keyed to the local plant day.
+  // (toISOString() would return the previous day before 05:30 IST.)
+  return new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' })
 }
 
 function uid() {
@@ -335,6 +337,15 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
       if (profile?.name) setForm(p => ({ ...p, operator_name: profile.name }))
     } catch { /* silent */ }
   }, [form.operator_name]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Default date: never let form.date stay empty ─────────────────────────
+  // The shared draft is keyed by date — with an empty date nothing ever syncs
+  // to Supabase. Fill with today (IST) on mount, and again if the operator
+  // clears the date mid-shift. Only fills when empty; a deliberately picked
+  // different date is never overwritten.
+  useEffect(() => {
+    if (!form.date) setForm(p => ({ ...p, date: todayISO() }))
+  }, [form.date]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // =========================================================
   // BATCH HELPERS
