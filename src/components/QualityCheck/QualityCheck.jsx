@@ -2596,6 +2596,7 @@ export default function QualityCheck({ user }) {
 
   const liveTimerRef  = useRef(null)
   const liveSigRef    = useRef({})   // { [key]: lastSig } — skip identical pushes
+  const liveAlreadySavedRef = useRef({})  // { [key]: true } — skip push if already in quality_control_records
 
   // Build a unique key for the current form state (tab + identity fields).
   function liveKey(tab, batchNo, date_, dryer_) {
@@ -2675,28 +2676,49 @@ export default function QualityCheck({ user }) {
     if (!batchNo && !date_) return
 
     const key = liveKey(tab, batchNo, date_, dryer_)
+
+    // If we already know this batch is saved in quality_control_records, never
+    // push a live "being entered" row for it — prevents admins or other users
+    // who open the form for a saved batch from showing it as live again.
+    if (liveAlreadySavedRef.current[key]) return
+
     const sig = key + '|' + JSON.stringify(values)
     if (liveSigRef.current[key] === sig) return   // nothing changed
     liveSigRef.current[key] = sig
 
-    supabase.from('qc_activity_live').upsert({
-      uid,
-      tab,
-      batch_no: batchNo,
-      date:     date_,
-      dryer:    dryer_,
-      grade:    tab === 'fg' ? String(values.grade || '').trim() : '',
-      values,
-      saved:    false,
-      // updated_at is intentionally omitted — the DB trigger sets it to
-      // server now() so the cleanup function (which also runs on server time)
-      // never sees a stale browser-clock timestamp and deletes live rows.
-    }, { onConflict: 'uid,tab,batch_no,date,dryer' })
-      .then(({ error }) => {
-        if (error) {
-          liveSigRef.current[key] = ''   // allow retry
-          console.warn('[QC Live] push failed:', error.message)
+    // Check quality_control_records once per key — if it already exists there,
+    // cache the result and skip the push permanently for this session.
+    supabase.from('quality_control_records')
+      .select('id', { count: 'exact', head: true })
+      .eq('tab', tab)
+      .eq('date', date_)
+      .filter('values->>batch_no', 'eq', batchNo)
+      .filter('values->>dryer', 'eq', dryer_)
+      .limit(1)
+      .then(({ count }) => {
+        if (count && count > 0) {
+          // Already saved — cache and stop all future pushes for this key
+          liveAlreadySavedRef.current[key] = true
+          liveSigRef.current[key] = ''
+          return
         }
+        // Not saved yet — safe to push
+        supabase.from('qc_activity_live').upsert({
+          uid,
+          tab,
+          batch_no: batchNo,
+          date:     date_,
+          dryer:    dryer_,
+          grade:    tab === 'fg' ? String(values.grade || '').trim() : '',
+          values,
+          saved:    false,
+        }, { onConflict: 'uid,tab,batch_no,date,dryer' })
+          .then(({ error }) => {
+            if (error) {
+              liveSigRef.current[key] = ''   // allow retry
+              console.warn('[QC Live] push failed:', error.message)
+            }
+          })
       })
   }
 
@@ -2733,6 +2755,7 @@ export default function QualityCheck({ user }) {
     const dryer_  = tab === 'fg' ? String(fgDryer || '').trim() : ''
     const key = liveKey(tab, batchNo, date_, dryer_)
     liveSigRef.current[key] = ''
+    delete liveAlreadySavedRef.current[key]   // allow fresh push if same key is reused
     if (!batchNo && !date_) return
     supabase.from('qc_activity_live')
       .delete()
