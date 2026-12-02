@@ -254,9 +254,29 @@ function buildFg(values) {
         o.blank()
       } else {
         let meta = {}
-        if (tst.id === 'fg_susp') meta = { sampleTime: s(values.fg_susp_sample_time), bagNo: s(values.fg_susp_bag_no) }
-        else if (isSieve) meta = { sampleTime: s(values[`${tst.id}_sample_time`]), bagNo: s(values[`${tst.id}_bag_no`]) }
-        card(o, tst, inputs, { name, ...meta })
+        if (tst.id === 'fg_susp') {
+          // Use the last recorded log entry for inputs + sample meta.
+          // The formula card is cleared after each Record press, so the flat
+          // fg_susp__* keys in values are empty. The log entry carries the
+          // authoritative inputs (sulphurContent, sampleWeight, N, BR),
+          // sample time, bag no. and result.
+          const suspLog = Array.isArray(values.fg_susp_log) ? values.fg_susp_log : []
+          const lastSusp = suspLog.length > 0 ? suspLog[suspLog.length - 1] : null
+          const suspInputs = lastSusp ? {
+            sulphurContent: s(lastSusp.sulphurContent),
+            sampleWeight:   s(lastSusp.sampleWeight),
+            N:              s(lastSusp.N),
+            BR:             s(lastSusp.BR),
+          } : inputs
+          meta = {
+            sampleTime: lastSusp ? s(lastSusp.sampleTime) : s(values.fg_susp_sample_time),
+            bagNo:      lastSusp ? s(lastSusp.bagNo)      : s(values.fg_susp_bag_no),
+          }
+          card(o, tst, suspInputs, { name, ...meta })
+        } else {
+          if (isSieve) meta = { sampleTime: s(values[`${tst.id}_sample_time`]), bagNo: s(values[`${tst.id}_bag_no`]) }
+          card(o, tst, inputs, { name, ...meta })
+        }
       }
     } else if (tst.type === 'moisture-readings') {
       const log = Array.isArray(values.fg_moisture_log) ? values.fg_moisture_log : []

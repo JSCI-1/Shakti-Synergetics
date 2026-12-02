@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { supabase, supabaseReady } from '../supabaseClient'
 import { useDraft, useUserId } from '../utils/useDraft.js'
-import { useSharedDraft, deleteSharedDraft, fetchLatestSaved } from '../utils/useSharedDraft.js'
+import { useSharedDraft, deleteSharedDraft, fetchLatestSaved, isAdminUser } from '../utils/useSharedDraft.js'
 import SharedStatus from './SharedStatus.jsx'
 import ConfirmSaveDialog from './ConfirmSaveDialog.jsx'
 import './SlurrySection.css'
@@ -52,6 +52,67 @@ function todayISO() {
 
 function uid() {
   return String(Date.now()) + String(Math.random()).slice(2, 8)
+}
+
+/** True when v is empty enough to be filled by the older copy. */
+function blankish(v) {
+  return v === undefined || v === null || v === ''
+}
+
+/** Merge a crash-recovery snapshot into a NEWER shared-draft row.
+ *  The newer row (written by another operator) wins every conflict; the
+ *  snapshot only contributes what the newer row does not have, so no
+ *  operator's entries are ever dropped. Returns null when the snapshot
+ *  adds nothing (write can be skipped entirely). */
+function mergePendingIntoRow(rowData, snapData) {
+  if (!snapData || typeof snapData !== 'object') return null
+  if (!rowData || typeof rowData !== 'object') return snapData
+
+  // meta: fill blanks only
+  let metaChanged = false
+  const meta = { ...(rowData.meta || {}) }
+  Object.entries(snapData.meta || {}).forEach(([k, v]) => {
+    if (blankish(meta[k]) && !blankish(v)) { meta[k] = v; metaChanged = true }
+  })
+
+  // batches / rows: keep the newer row's copy; add any batch or input row the
+  // newer row does not have (matched by stable id)
+  const batches = Array.isArray(rowData.batches) ? rowData.batches.map(b => ({ ...b })) : []
+  const snapBatches = Array.isArray(snapData.batches) ? snapData.batches : []
+  let batchesChanged = false
+  const byId = new Map(batches.map(b => [String(b.id), b]))
+  snapBatches.forEach(sb => {
+    if (!sb || sb.id == null) return
+    const rb = byId.get(String(sb.id))
+    if (!rb) {
+      batches.push(JSON.parse(JSON.stringify(sb)))
+      byId.set(String(sb.id), sb)
+      batchesChanged = true
+      return
+    }
+    Object.keys(sb).forEach(k => {
+      if (k === 'rows') return
+      if (blankish(rb[k]) && !blankish(sb[k])) { rb[k] = sb[k]; batchesChanged = true }
+    })
+    const rowIds = new Set((rb.rows || []).map(r => String(r.id)))
+    ;(sb.rows || []).forEach(sr => {
+      if (!sr || sr.id == null) return
+      if (!rowIds.has(String(sr.id))) {
+        rb.rows = [...(rb.rows || []), JSON.parse(JSON.stringify(sr))]
+        rowIds.add(String(sr.id))
+        batchesChanged = true
+      } else {
+        const tr = (rb.rows || []).find(r => String(r.id) === String(sr.id))
+        Object.keys(sr).forEach(k => {
+          if (blankish(tr[k]) && !blankish(sr[k])) { tr[k] = sr[k]; batchesChanged = true }
+        })
+      }
+    })
+  })
+
+  if (!metaChanged && !batchesChanged) return null
+  const out = { ...rowData, meta, batches: batches.length ? batches : (rowData.batches || []) }
+  return out
 }
 
 function stamp12hr() {
@@ -486,7 +547,9 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
 
   // ── sessionStorage pending-draft: survive logout / tab-close ─────────────
   // On mount, check for a stale entry saved by a previous session for this
-  // section and upsert it immediately so no data is lost.
+  // section and upsert it so no data is lost — but only when the write is
+  // confirmed: the key stays in sessionStorage until a successful upsert, so
+  // an offline remount can retry instead of losing the only copy.
   const PENDING_KEY_PREFIX = 'jsci_pending_draft_batch_job_card_'
   useEffect(() => {
     if (!supabaseReady || !supabase) return
@@ -501,12 +564,38 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
         try {
           const raw = sessionStorage.getItem(k)
           if (!raw) return
-          const { date: pendingDate, data: pendingData } = JSON.parse(raw)
-          if (pendingDate && pendingData) {
-            await supabase.from('operator_shared_draft').upsert(
-              { section: 'batch_job_card', log_date: pendingDate, data: pendingData, updated_at: new Date().toISOString() },
-              { onConflict: 'section,log_date' }
-            )
+          const { date: pendingDate, savedAt, data: pendingData } = JSON.parse(raw)
+          // Admins are view-only: never write the shared draft directly.
+          if (isAdminUser()) { sessionStorage.removeItem(k); return }
+          if (!pendingDate || !pendingData) { sessionStorage.removeItem(k); return }
+          // Read the current shared row first so a NEWER draft written by
+          // another operator is never clobbered by this (older) snapshot.
+          const { data: cur, error: selErr } = await supabase
+            .from('operator_shared_draft')
+            .select('data, updated_at')
+            .eq('section', 'batch_job_card')
+            .eq('log_date', pendingDate)
+            .maybeSingle()
+          if (selErr) { console.warn('[JobCard pending] read failed:', selErr.message); return }
+          let payload = pendingData
+          if (cur && cur.data) {
+            const rowNewer = String(cur.updated_at || '') > String(savedAt || '')
+            if (rowNewer) {
+              // The shared row is newer: merge our snapshot in (row wins
+              // conflicts) instead of overwriting. Skip when it adds nothing.
+              const merged = mergePendingIntoRow(cur.data, pendingData)
+              if (merged === null) { sessionStorage.removeItem(k); return }
+              payload = merged
+            }
+          }
+          const { error } = await supabase.from('operator_shared_draft').upsert(
+            { section: 'batch_job_card', log_date: pendingDate, data: payload, updated_at: new Date().toISOString() },
+            { onConflict: 'section,log_date' }
+          )
+          if (error) {
+            // Keep the key — the next remount retries the flush.
+            console.warn('[JobCard pending] upsert failed:', error.message)
+            return
           }
           sessionStorage.removeItem(k)
         } catch { /* non-fatal */ }
@@ -515,14 +604,15 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
   }, [])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // On beforeunload, save current blob to sessionStorage so the mount effect
-  // above can recover it on the next load.
+  // above can recover it on the next load. Admins are view-only: no snapshot.
   useEffect(() => {
     function handleBeforeUnload() {
+      if (isAdminUser()) return
       if (!form.date || !sharedHasData(sharedBlob)) return
       try {
         sessionStorage.setItem(
           PENDING_KEY_PREFIX + form.date,
-          JSON.stringify({ date: form.date, data: sharedBlob })
+          JSON.stringify({ date: form.date, savedAt: new Date().toISOString(), data: sharedBlob })
         )
       } catch { /* quota or private mode — non-fatal */ }
     }

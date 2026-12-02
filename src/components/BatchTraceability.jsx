@@ -754,7 +754,7 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
                   High Speed Mixing<br /><span className="bt-hi">हाई स्पीड मिक्सिंग</span>
                 </th>
                 <th colSpan={3} className="bt-th-group">
-                  Transfer HS to LS (LST 1/2)<br /><span className="bt-hi">HS से LS ट्रांसफर</span>
+                  Transfer HS to LS (LST 1/2)<br /><span className="bt-hi">LST</span>
                 </th>
                 <th colSpan={2} className="bt-th-group">
                   1st Storage<br /><span className="bt-hi">प्रथम स्टोरेज</span>
@@ -762,7 +762,7 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
                 <th colSpan={2} className="bt-th-group">
                   2nd Storage<br /><span className="bt-hi">द्वितीय स्टोरेज</span>
                 </th>
-                <th colSpan={3} className="bt-th-group">
+                <th colSpan={1} className="bt-th-group">
                   Finish Slurry<br /><span className="bt-hi">फिनिश स्लरी</span>
                 </th>
                 <th rowSpan={2} className="bt-th-del"></th>
@@ -782,8 +782,6 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
                 <th>Start<br /><span className="bt-hi">शुरू</span></th>
                 <th>Stop<br /><span className="bt-hi">बंद</span></th>
                 <th>Tank<br /><span className="bt-hi">टैंक</span></th>
-                <th>Start<br /><span className="bt-hi">शुरू</span></th>
-                <th>Stop<br /><span className="bt-hi">बंद</span></th>
               </tr>
             </thead>
             <tbody>
@@ -809,8 +807,6 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
                   {TC({ row, field: 's2_start', ri })}
                   {TC({ row, field: 's2_stop', ri })}
                   {SC({ row, field: 'finish_tank', ri, options: FST_TANKS })}
-                  {TC({ row, field: 'finish_start', ri })}
-                  {TC({ row, field: 'finish_stop', ri })}
                   <td className="bt-td-del">
                     {!readOnly && form.rows.length > 1 && (
                       <button type="button" className="bt-del-btn" onClick={() => removeRow(ri)}>✕</button>

@@ -299,11 +299,11 @@ function TraceabilityRecord() {
                     <th colSpan={3} className="bt-th-group">Transfer HS to LS (LST 1/2)<br /><span className="bt-hi">HS से LS ट्रांसफर</span></th>
                     <th colSpan={2} className="bt-th-group">1st Storage<br /><span className="bt-hi">प्रथम स्टोरेज</span></th>
                     <th colSpan={2} className="bt-th-group">2nd Storage<br /><span className="bt-hi">द्वितीय स्टोरेज</span></th>
-                    <th colSpan={3} className="bt-th-group">Finish Slurry<br /><span className="bt-hi">फिनिश स्लरी</span></th>
+                    <th colSpan={1} className="bt-th-group">Finish Slurry<br /><span className="bt-hi">फिनिश स्लरी</span></th>
                   </tr>
                   <tr className="bt-thead-r2">
                     {['Tank', 'Start', 'Stop', 'Tank', 'Start', 'Stop', 'Tank', 'Start', 'Stop',
-                      'Start', 'Stop', 'Start', 'Stop', 'Tank', 'Start', 'Stop'].map((h, i) => (
+                      'Start', 'Stop', 'Start', 'Stop', 'Tank'].map((h, i) => (
                       <th key={i}>{h}<br /><span className="bt-hi">{h === 'Tank' ? 'टैंक' : h === 'Start' ? 'शुरू' : 'बंद'}</span></th>
                     ))}
                   </tr>
@@ -317,11 +317,11 @@ function TraceabilityRecord() {
                       {K(r.lst_tank)}{T(r.lst_start)}{T(r.lst_stop)}
                       {T(r.s1_start)}{T(r.s1_stop)}
                       {T(r.s2_start)}{T(r.s2_stop)}
-                      {K(r.finish_tank)}{T(r.finish_start)}{T(r.finish_stop)}
+                      {K(r.finish_tank)}
                     </tr>
                   ))}
                   {rows.length === 0 && (
-                    <tr><td colSpan={17} className="sc-no-data">No batch rows in this record.</td></tr>
+                    <tr><td colSpan={15} className="sc-no-data">No batch rows in this record.</td></tr>
                   )}
                 </tbody>
               </table>

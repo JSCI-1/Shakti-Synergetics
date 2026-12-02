@@ -131,7 +131,7 @@ const jobCardHasData = e => (e.batches || []).some(b =>
 
 const TRACE_FIELDS = ['batch_no', 'charge_tank', 'charge_start', 'charge_stop', 'hs_tank', 'hs_start', 'hs_stop',
   'lst_tank', 'lst_start', 'lst_stop', 's1_start', 's1_stop', 's2_start', 's2_stop',
-  'finish_tank', 'finish_start', 'finish_stop']
+  'finish_tank']
 const traceRowHasData = r => !!r && TRACE_FIELDS.some(f => has(r[f]))
 const traceHasData = e => (e.rows || []).some(traceRowHasData) || has(e.checkedBy) || has(e.approvedBy)
 
@@ -243,13 +243,13 @@ function TraceView({ e }) {
               <th rowSpan={2}>Batch No.</th>
               <th colSpan={3} className="pa-th-group">Batch Charge In</th>
               <th colSpan={3} className="pa-th-group">High Speed Mixing</th>
-              <th colSpan={3} className="pa-th-group">LST</th>
-              <th colSpan={2} className="pa-th-group">Sieve 1</th>
-              <th colSpan={2} className="pa-th-group">Sieve 2</th>
-              <th colSpan={3} className="pa-th-group">Finish Slurry</th>
+              <th colSpan={3} className="pa-th-group">Transfer HS to LS (LST 1/2)</th>
+              <th colSpan={2} className="pa-th-group">1st Storage</th>
+              <th colSpan={2} className="pa-th-group">2nd Storage</th>
+              <th colSpan={1} className="pa-th-group">Finish Slurry</th>
             </tr>
             <tr>
-              {['Tank', 'Start', 'Stop', 'Tank', 'Start', 'Stop', 'Tank', 'Start', 'Stop', 'Start', 'Stop', 'Start', 'Stop', 'Tank', 'Start', 'Stop']
+              {['Tank', 'Start', 'Stop', 'Tank', 'Start', 'Stop', 'Tank', 'Start', 'Stop', 'Start', 'Stop', 'Start', 'Stop', 'Tank']
                 .map((h, i) => <th key={i} className="pa-th-sub">{h}</th>)}
             </tr>
           </thead>
@@ -262,7 +262,7 @@ function TraceView({ e }) {
                 <td>{show(tank(r.lst_tank))}</td><td>{hm12(r.lst_start)}</td><td>{hm12(r.lst_stop)}</td>
                 <td>{hm12(r.s1_start)}</td><td>{hm12(r.s1_stop)}</td>
                 <td>{hm12(r.s2_start)}</td><td>{hm12(r.s2_stop)}</td>
-                <td>{show(r.finish_tank)}</td><td>{hm12(r.finish_start)}</td><td>{hm12(r.finish_stop)}</td>
+                <td>{show(r.finish_tank)}</td>
               </tr>
             ))}
             {rows.length === 0 && (

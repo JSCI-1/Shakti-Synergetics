@@ -269,6 +269,8 @@ export function useSharedDraft({ section, date, blob, hasData, apply, onRemoteCl
     if (Date.now() < suppressUntil.current) return
     if (inFlight.current) return
     inFlight.current = true
+    // Admins are view-only: they read the shared draft but never write to it.
+    const adminMode = isAdminUser()
     let retrySoon = false
     try {
       const res = await supabase
@@ -329,6 +331,8 @@ export function useSharedDraft({ section, date, blob, hasData, apply, onRemoteCl
         }
         if (!has(local)) return
         if (savedBaseline.current !== null && canon(local) === savedBaseline.current) return
+        // Admins never write to the shared draft — view only.
+        if (adminMode) return
         // A row may exist with an empty blob (update it); otherwise insert.
         const w = await writeShared(local, res.data ? (res.data.updated_at ?? null) : undefined)
         if (w.status === 'ok') { seenRemote.current = true; base.current = local; conflicts.current = 0 }
@@ -344,6 +348,8 @@ export function useSharedDraft({ section, date, blob, hasData, apply, onRemoteCl
       if (latest.current.normalize) merged = latest.current.normalize(merged)
       if (!same(merged, local)) doApply(merged)
       if (same(merged, remote)) { base.current = merged; conflicts.current = 0; return }
+      // Admins never write back — they just apply what they read.
+      if (adminMode) { base.current = remote; return }
       const w2 = await writeShared(merged, res.data.updated_at ?? null)
       if (w2.status === 'ok') { base.current = merged; conflicts.current = 0 }
       else {

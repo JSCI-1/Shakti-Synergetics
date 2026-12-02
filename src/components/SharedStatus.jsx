@@ -1,4 +1,5 @@
 import React from 'react'
+import { isAdminUser } from '../utils/useSharedDraft.js'
 
 /**
  * SharedStatus — one-line live-sharing indicator for a form that uses
@@ -11,12 +12,20 @@ import React from 'react'
  */
 export default function SharedStatus({ date, syncInfo }) {
   const info = syncInfo || { at: null, error: '' }
+  const isAdmin = isAdminUser()
   let content
   if (!date) {
     content = (
       <span style={{ color: '#b42318', fontWeight: 600 }}>
         ⚠ Select the Date to share this form with other operators and the admin /
         {' '}अन्य ऑपरेटर और एडमिन के साथ साझा करने के लिए तारीख चुनें
+      </span>
+    )
+  } else if (isAdmin) {
+    // Admins are view-only — never write to the shared draft, so no sync error can occur.
+    content = (
+      <span style={{ color: '#667085' }}>
+        👁 View only — admins can see but not share entries
       </span>
     )
   } else if (info.error) {

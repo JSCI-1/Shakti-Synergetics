@@ -2597,6 +2597,7 @@ export default function QualityCheck({ user }) {
   const liveTimerRef  = useRef(null)
   const liveSigRef    = useRef({})   // { [key]: lastSig } — skip identical pushes
   const liveAlreadySavedRef = useRef({})  // { [key]: true } — skip push if already in quality_control_records
+  const livePrevKeyRef = useRef({})  // { [tab]: lastKey } — track previous key per tab to delete stale rows
 
   // Build a unique key for the current form state (tab + identity fields).
   function liveKey(tab, batchNo, date_, dryer_) {
@@ -2677,15 +2678,30 @@ export default function QualityCheck({ user }) {
 
     const key = liveKey(tab, batchNo, date_, dryer_)
 
-    // If we already know this batch is saved in quality_control_records, never
-    // push a live "being entered" row for it — prevents admins or other users
-    // who open the form for a saved batch from showing it as live again.
-    if (liveAlreadySavedRef.current[key]) return
+    // If the identity changed (operator changed batch no, date or dryer),
+    // delete the old unsaved row so it doesn't stay stuck in Production Activity.
+    const prevKey = livePrevKeyRef.current[tab]
+    if (prevKey && prevKey !== key) {
+      const [, prevBatch, prevDate, prevDryer] = prevKey.split('|')
+      liveSigRef.current[prevKey] = ''
+      delete liveAlreadySavedRef.current[prevKey]
+      supabase.from('qc_activity_live')
+        .delete()
+        .eq('uid', uid).eq('tab', tab)
+        .eq('batch_no', prevBatch).eq('date', prevDate).eq('dryer', prevDryer)
+        .eq('saved', false)
+        .then(({ error }) => { if (error) console.warn('[QC Live] stale delete failed:', error.message) })
+    }
+    livePrevKeyRef.current[tab] = key
 
     const sig = key + '|' + JSON.stringify(values)
     if (liveSigRef.current[key] === sig) return   // nothing changed
     liveSigRef.current[key] = sig
-
+    // If we already know this batch is saved in quality_control_records, never
+    // push a live "being entered" row for it — prevents admins or other users
+    // who open the form for a saved batch from showing it as live again (and
+    // from having its saved row clobbered / deleted by the 12h cleanup).
+    if (liveAlreadySavedRef.current[key]) return
     // Check quality_control_records once per key — if it already exists there,
     // cache the result and skip the push permanently for this session.
     supabase.from('quality_control_records')
@@ -2755,7 +2771,8 @@ export default function QualityCheck({ user }) {
     const dryer_  = tab === 'fg' ? String(fgDryer || '').trim() : ''
     const key = liveKey(tab, batchNo, date_, dryer_)
     liveSigRef.current[key] = ''
-    delete liveAlreadySavedRef.current[key]   // allow fresh push if same key is reused
+    delete liveAlreadySavedRef.current[key]
+    delete livePrevKeyRef.current[tab]   // reset so next entry starts fresh
     if (!batchNo && !date_) return
     supabase.from('qc_activity_live')
       .delete()
