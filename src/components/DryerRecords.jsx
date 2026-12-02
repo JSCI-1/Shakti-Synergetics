@@ -5,6 +5,7 @@ import DryerFieldHistory, { hasFieldHistory } from './DryerFieldHistory.jsx'
 import { mergeHistoryByTs } from './dryerHistory.js'
 import { Bags25TotalCell, Bags5010TotalCell, KgTotalCell, TotalsLeadCell } from './DryerTotalCell.jsx'
 import './DryerRecords.css'
+import './DryerSection.css'
 
 // ─────────────────────────────────────────────────────────────
 // Constants — mirrors DryerSection.jsx

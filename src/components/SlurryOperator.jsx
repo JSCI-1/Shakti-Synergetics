@@ -7,6 +7,7 @@ import { supabase, supabaseReady } from '../supabaseClient'
 import { useDraft, useUserId } from '../utils/useDraft.js'
 import { useSharedDraft, deleteSharedDraft, fetchLatestSaved } from '../utils/useSharedDraft.js'
 import SharedStatus from './SharedStatus.jsx'
+import ConfirmSaveDialog from './ConfirmSaveDialog.jsx'
 import './SlurryOperator.css'
 
 // ── Constants ──────────────────────────────────────────────
@@ -134,6 +135,15 @@ function DateInput({ value, onChange, className }) {
   )
 }
 
+function fmtSavedAt(iso) {
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return ''
+  return d.toLocaleString('en-IN', {
+    day: '2-digit', month: 'short', year: 'numeric',
+    hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata',
+  })
+}
+
 function emptyMillRow(mill) {
   return { mill, flow_rates: [{ value: '', timestamp: '' }], current_amp: '', zirconia_beads: '', remarks: '' }
 }
@@ -169,11 +179,15 @@ export default function SlurryOperator() {
   const [form,   setForm,   clearFormDraft] = useDraft(`draft:${uid}:slurryop:form`,  emptyForm())
   const [saving, setSaving] = useState(false)
   const [error,  setError]  = useState('')
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [savedInfo,   setSavedInfo]   = useState(null)   // null | { created_at }
 
   const [motorOpen,   setMotorOpen]   = useState(false)
   const [motorForm,   setMotorForm,   clearMotorDraft] = useDraft(`draft:${uid}:slurryop:motor`, emptyMotorForm())
   const [motorSaving, setMotorSaving] = useState(false)
   const [motorError,  setMotorError]  = useState('')
+  const [motorConfirmOpen, setMotorConfirmOpen] = useState(false)
+  const [motorSavedInfo,   setMotorSavedInfo]   = useState(null)   // null | { created_at }
 
   // ── Timestamp stores (invisible — captured silently, sent to sheet) ──
   const [millFlowTs,  setMillFlowTs,  clearMillFlowTs]  = useDraft(`draft:${uid}:slurryop:millts`,    {})
@@ -207,6 +221,50 @@ export default function SlurryOperator() {
       }
     } catch { /* silent */ }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Lock check: job card already saved for this date? ──
+  useEffect(() => {
+    setSavedInfo(null)
+    if (!supabaseReady || !form.date) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const { data } = await supabase
+          .from('slurry_operator_job_cards')
+          .select('id, created_at')
+          .eq('date', form.date)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        if (!cancelled) setSavedInfo(data ? { created_at: data.created_at } : null)
+      } catch { /* never blocks the form */ }
+    })()
+    return () => { cancelled = true }
+  }, [form.date]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const locked = !!savedInfo
+
+  // ── Lock check: motor amp status already saved for this running_date? ──
+  useEffect(() => {
+    setMotorSavedInfo(null)
+    if (!supabaseReady || !motorForm.running_date) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const { data } = await supabase
+          .from('slurry_operator_motor_amp')
+          .select('id, created_at')
+          .eq('running_date', motorForm.running_date)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        if (!cancelled) setMotorSavedInfo(data ? { created_at: data.created_at } : null)
+      } catch { /* never blocks the form */ }
+    })()
+    return () => { cancelled = true }
+  }, [motorForm.running_date]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const motorLocked = !!motorSavedInfo
 
   // ── Shared drafts: other Slurry Operators see what was entered ──
   // Sand-milling card is keyed by form.date; motor status by motorForm.running_date.
@@ -495,12 +553,40 @@ export default function SlurryOperator() {
     setErrPopup({ msg: errMsg })
   }
 
-  // ── Main form submit ──
-  async function handleSubmit(e) {
+  // ── Main form submit — validate then ask, don't save yet ──
+  function handleSubmit(e) {
     e.preventDefault()
+    if (saving || locked) return
     if (!supabaseReady) { setError('Supabase not configured.'); return }
+    if (!form.date)  { setError('Please select the Date before saving. / सहेजने से पहले तारीख चुनें।'); return }
+    if (!form.shift) { setError('Please select the Shift (Day / Night) before saving. / सहेजने से पहले पाली चुनें।'); return }
+    setError('')
+    setConfirmOpen(true)
+  }
+
+  // ── Actual save — called only after user clicks Yes ──
+  async function doSave() {
+    if (!supabaseReady) { setError('Supabase not configured.'); return }
+    if (locked) return
     setSaving(true); setError('')
     const submittedDate = form.date
+
+    // Server-side re-check: another operator may have saved while dialog was open
+    try {
+      const { data: existing } = await supabase
+        .from('slurry_operator_job_cards')
+        .select('id, created_at')
+        .eq('date', submittedDate)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (existing) {
+        setSaving(false)
+        setSavedInfo({ created_at: existing.created_at })
+        setError('The job card for this date is already saved. It cannot be saved again. / इस तारीख का जॉब कार्ड पहले ही सहेजा जा चुका है।')
+        return
+      }
+    } catch { /* proceed — the insert below will catch real errors */ }
 
     // Merge timestamps into mills before saving
     const millsWithTs = form.mills.map((m, mi) => ({
@@ -531,6 +617,7 @@ export default function SlurryOperator() {
       showErrorPopup(err.message)
     } else {
       showToast('success')
+      setSavedInfo({ created_at: new Date().toISOString() })
       millsShared.suppress()
       deleteSharedDraft('slurry_mills', submittedDate)
       clearFormDraft()
@@ -540,12 +627,39 @@ export default function SlurryOperator() {
     }
   }
 
-  // ── Motor form submit ──
-  async function handleMotorSubmit(e) {
+  // ── Motor form submit — validate then ask, don't save yet ──
+  function handleMotorSubmit(e) {
     e.preventDefault()
+    if (motorSaving || motorLocked) return
     if (!supabaseReady) { setMotorError('Supabase not configured.'); return }
+    if (!motorForm.running_date) { setMotorError('Select the running date before saving. / सहेजने से पहले तारीख चुनें।'); return }
+    setMotorError('')
+    setMotorConfirmOpen(true)
+  }
+
+  // ── Actual motor save — called only after user clicks Yes ──
+  async function doMotorSave() {
+    if (!supabaseReady) { setMotorError('Supabase not configured.'); return }
+    if (motorLocked) return
     setMotorSaving(true); setMotorError('')
     const submittedRunningDate = motorForm.running_date
+
+    // Server-side re-check
+    try {
+      const { data: existing } = await supabase
+        .from('slurry_operator_motor_amp')
+        .select('id, created_at')
+        .eq('running_date', submittedRunningDate)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
+      if (existing) {
+        setMotorSaving(false)
+        setMotorSavedInfo({ created_at: existing.created_at })
+        setMotorError('Motor status for this date is already saved. It cannot be saved again. / इस तारीख की मोटर स्थिति पहले ही सहेजी जा चुकी है।')
+        return
+      }
+    } catch { /* proceed */ }
 
     const motorsWithTs = motorForm.motors.map((m, mi) => ({
       ...m,
@@ -569,6 +683,7 @@ export default function SlurryOperator() {
       showErrorPopup(err.message)
     } else {
       showToast('success')
+      setMotorSavedInfo({ created_at: new Date().toISOString() })
       motorShared.suppress()
       deleteSharedDraft('slurry_motor', submittedRunningDate)
       clearMotorDraft()
@@ -582,6 +697,18 @@ export default function SlurryOperator() {
 
   return (
     <div className="so-wrapper">
+
+      {/* Confirm dialogs */}
+      <ConfirmSaveDialog
+        open={confirmOpen}
+        onNo={() => setConfirmOpen(false)}
+        onYes={() => { setConfirmOpen(false); doSave() }}
+      />
+      <ConfirmSaveDialog
+        open={motorConfirmOpen}
+        onNo={() => setMotorConfirmOpen(false)}
+        onYes={() => { setMotorConfirmOpen(false); doMotorSave() }}
+      />
 
       {/* Toast */}
       {toast && (
@@ -639,6 +766,14 @@ export default function SlurryOperator() {
         </div>
 
         <SharedStatus date={form.date} syncInfo={millsShared.syncInfo} />
+
+        {locked && (
+          <div className="so-saved-banner">
+            🔒 The Job Card for {isoToDMY(form.date)} is already saved
+            {savedInfo?.created_at ? ` (on ${fmtSavedAt(savedInfo.created_at)})` : ''}.
+            {' '}It cannot be saved again. / इस तारीख का जॉब कार्ड पहले ही सहेजा जा चुका है, इसे दोबारा सहेजा नहीं जा सकता।
+          </div>
+        )}
 
         {/* Sand Milling */}
         <div className="so-section-title">
@@ -744,7 +879,7 @@ export default function SlurryOperator() {
         {/* Actions */}
         <div className="so-actions">
           {error && <div className="so-error">Error: {error}</div>}
-          <button type="submit" className="so-save-btn" disabled={saving}>
+          <button type="submit" className="so-save-btn" disabled={saving || locked}>
             {saving ? 'Saving…' : 'Save Job Card / जॉब कार्ड सहेजें'}
           </button>
           <button type="button" className="so-reset-btn"
@@ -782,6 +917,14 @@ export default function SlurryOperator() {
             </div>
 
             <SharedStatus date={motorForm.running_date} syncInfo={motorShared.syncInfo} />
+
+            {motorLocked && (
+              <div className="so-saved-banner">
+                🔒 Motor Amp Status for {isoToDMY(motorForm.running_date)} is already saved
+                {motorSavedInfo?.created_at ? ` (on ${fmtSavedAt(motorSavedInfo.created_at)})` : ''}.
+                {' '}It cannot be saved again. / इस तारीख की मोटर स्थिति पहले ही सहेजी जा चुकी है।
+              </div>
+            )}
 
             <div className="so-motor-scroll">
               <table className="so-motor-table">
@@ -849,7 +992,7 @@ export default function SlurryOperator() {
 
             <div className="so-actions">
               {motorError && <div className="so-error">Error: {motorError}</div>}
-              <button type="submit" className="so-save-btn" disabled={motorSaving}>
+              <button type="submit" className="so-save-btn" disabled={motorSaving || motorLocked}>
                 {motorSaving ? 'Saving…' : 'Save Motor Status / मोटर स्थिति सहेजें'}
               </button>
               <button type="button" className="so-reset-btn"

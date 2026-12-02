@@ -263,6 +263,19 @@
 .so-error   { color: #c62828; font-size: 12px; font-weight: 600; }
 .so-success { color: #2e7d32; font-size: 12px; font-weight: 600; }
 
+/* ── Saved / locked banner ── */
+.so-saved-banner {
+  background: #e8f5e9;
+  border: 1px solid #a5d6a7;
+  color: #2e7d32;
+  border-radius: 6px;
+  padding: 10px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 8px 0;
+  line-height: 1.5;
+}
+
 /* ── Accordion (Motor section) ── */
 .so-accordion {
   border-top: 2px solid #1a1a1a;

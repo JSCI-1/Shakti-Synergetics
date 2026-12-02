@@ -13,6 +13,7 @@ const ProductionActivity = lazy(() => import('./components/ProductionActivity.js
 const BatchOperatorRecords = lazy(() => import('./components/BatchOperatorRecords.jsx'))
 const DryerRecords         = lazy(() => import('./components/DryerRecords.jsx'))
 const QualityRecords       = lazy(() => import('./components/QualityCheck/MyRecords.jsx'))
+const SlurryOperatorRecords = lazy(() => import('./components/SlurryOperatorRecords.jsx'))
 
 // Dryer fan icon (admin panel only)
 const FanIcon = (
@@ -34,6 +35,7 @@ const SECTIONS = [
   { key: 'batch',      label: 'Batch Operator',      icon: '👥', tone: 'orange', render: u => <SlurryWrapper user={u} /> },
   { key: 'batchrec',   label: 'Batch Operator Records', icon: '📋', tone: 'orange', render: () => <BatchOperatorRecords /> },
   { key: 'slurry',     label: 'Slurry Operator',     icon: '💧', tone: 'blue',   render: u => <SlurryOperator user={u} /> },
+  { key: 'slurryrec',  label: 'Slurry Operator Records', icon: '📋', tone: 'blue',   render: () => <SlurryOperatorRecords /> },
   { key: 'thermopack', label: 'Thermopack Operator', icon: '🔥', tone: 'red',    render: u => <ThermpackJobCard user={u} /> },
   { key: 'dryer',      label: 'Dryer Operator',      icon: FanIcon, tone: 'cyan',   render: u => <DryerSection user={u} /> },
   { key: 'dryerrec',   label: 'Dryer Operator Records', icon: '📋', tone: 'cyan',   render: () => <DryerRecords /> },
