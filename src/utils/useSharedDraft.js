@@ -23,7 +23,7 @@ import { supabase, supabaseReady } from '../supabaseClient'
 
 const TABLE = 'operator_shared_draft'
 const POLL_MS = 15000
-const DEBOUNCE_MS = 1200
+const DEBOUNCE_MS = 400
 const SUPPRESS_MS = 8000
 const LOCAL_KEYS = new Set(['id', 'expanded'])
 
@@ -402,8 +402,27 @@ export function useSharedDraft({ section, date, blob, hasData, apply, onRemoteCl
     return () => clearTimeout(t)
   }, [blobKey, date])
 
+  // syncNow: immediately trigger a sync cycle (bypasses debounce).
+  // flushNow: same as syncNow, exposed for the logout handler.
+  function syncNow() {
+    if (syncRef.current) syncRef.current()
+  }
+
+  // Keep window.__jsciFlushDrafts pointing at the latest flush function so the
+  // logout handler (App.jsx / Header) can call it without importing the hook.
+  if (typeof window !== 'undefined') {
+    if (!window.__jsciFlushDrafts) window.__jsciFlushDrafts = []
+    // Replace any entry for this section so we never accumulate duplicates.
+    window.__jsciFlushDrafts = window.__jsciFlushDrafts.filter(f => f._section !== section)
+    const fn = () => syncNow()
+    fn._section = section
+    window.__jsciFlushDrafts.push(fn)
+  }
+
   return {
     syncInfo,   // { at: Date|null, error: string } — for an on-screen status line
+    syncNow,    // () => void — trigger a sync immediately
+    flushNow: syncNow,  // alias used by logout handler
     suppress() {
       suppressUntil.current = Date.now() + SUPPRESS_MS
       seenRemote.current = false

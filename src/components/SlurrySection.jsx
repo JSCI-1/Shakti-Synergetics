@@ -459,6 +459,66 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
     },
   })
 
+  // ── Immediate first-sync when date becomes non-empty ─────────────────────
+  // The debounced blob-change effect won't fire immediately. When the operator
+  // sets the date for the first time we want an instant sync so their data
+  // is not stuck behind the debounce window.
+  const prevDateRef = useRef(form.date)
+  useEffect(() => {
+    const prev = prevDateRef.current
+    prevDateRef.current = form.date
+    if (!prev && form.date) {
+      // Transition from empty → non-empty: sync now.
+      sharedDraft.syncNow()
+    }
+  }, [form.date])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── sessionStorage pending-draft: survive logout / tab-close ─────────────
+  // On mount, check for a stale entry saved by a previous session for this
+  // section and upsert it immediately so no data is lost.
+  const PENDING_KEY_PREFIX = 'jsci_pending_draft_batch_job_card_'
+  useEffect(() => {
+    if (!supabaseReady || !supabase) return
+    // Flush any stale pending entry left by a previous page unload.
+    try {
+      const keysToFlush = []
+      for (let i = 0; i < sessionStorage.length; i++) {
+        const k = sessionStorage.key(i)
+        if (k && k.startsWith(PENDING_KEY_PREFIX)) keysToFlush.push(k)
+      }
+      keysToFlush.forEach(async k => {
+        try {
+          const raw = sessionStorage.getItem(k)
+          if (!raw) return
+          const { date: pendingDate, data: pendingData } = JSON.parse(raw)
+          if (pendingDate && pendingData) {
+            await supabase.from('operator_shared_draft').upsert(
+              { section: 'batch_job_card', log_date: pendingDate, data: pendingData, updated_at: new Date().toISOString() },
+              { onConflict: 'section,log_date' }
+            )
+          }
+          sessionStorage.removeItem(k)
+        } catch { /* non-fatal */ }
+      })
+    } catch { /* non-fatal */ }
+  }, [])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // On beforeunload, save current blob to sessionStorage so the mount effect
+  // above can recover it on the next load.
+  useEffect(() => {
+    function handleBeforeUnload() {
+      if (!form.date || !sharedHasData(sharedBlob)) return
+      try {
+        sessionStorage.setItem(
+          PENDING_KEY_PREFIX + form.date,
+          JSON.stringify({ date: form.date, data: sharedBlob })
+        )
+      } catch { /* quota or private mode — non-fatal */ }
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload)
+  })  // no dep array: always uses fresh form.date and sharedBlob
+
   function setBatchField(batchId, field, val) {
     syncParent(batches.map(b => b.id === batchId ? { ...b, [field]: val } : b))
   }

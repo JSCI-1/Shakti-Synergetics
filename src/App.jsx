@@ -135,6 +135,12 @@ export default function App() {
 
   // ── 2. Sign out ───────────────────────────────────────────
   async function handleSignOut() {
+    // Flush any pending shared draft to Supabase before signing out so
+    // in-progress form data is not lost. The window.__jsciFlushDrafts array
+    // is populated by each useSharedDraft instance still mounted.
+    if (typeof window !== 'undefined' && Array.isArray(window.__jsciFlushDrafts)) {
+      window.__jsciFlushDrafts.forEach(fn => { try { fn() } catch { /* non-fatal */ } })
+    }
     // Keep the user's drafts across logout (Option A): do NOT clear
     // draft:<uid>:* keys, and keep `draft_uid` so the same per-user draft
     // namespace is restored when they log back in. Only the auth session and

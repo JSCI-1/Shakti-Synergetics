@@ -446,7 +446,16 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
         if (rowOfBatch[j] !== -1) return
         const n = String(b.batch_no ?? '').trim()
         const i = n ? idxByNo.get(n) : undefined
-        if (i !== undefined && !used.has(i)) { rowOfBatch[j] = i; used.add(i) }
+        // Skip this row if it is already owned by a DIFFERENT batch (batch_ref
+        // is set and does not match the current batch's id). This prevents a
+        // row that belongs to batch B from being re-assigned to batch A just
+        // because they share the same batch number string.
+        if (i !== undefined && !used.has(i)) {
+          const existingRef = refOf(prevRows[i])
+          const currentRef  = String(b.id ?? '').trim()
+          if (existingRef && currentRef && existingRef !== currentRef) return
+          rowOfBatch[j] = i; used.add(i)
+        }
       })
       // Untouched blank starter row (no batch, no entries) at the very bottom
       // may be used by ONE still-unmatched batch.
@@ -581,7 +590,7 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
       if (n) return 'b:' + n
       const rf = String((r && r.batch_ref) ?? '').trim()
       if (rf) return 'r:' + rf
-      return r && r.id != null ? 'i:' + r.id : null
+      return 'i:' + (r && r.id != null ? r.id : Math.random())
     },
     // The shared copy vanishing is treated as "another operator saved" ONLY when
     // the saved record really exists; otherwise the entered data is kept and
