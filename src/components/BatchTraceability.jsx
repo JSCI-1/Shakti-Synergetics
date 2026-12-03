@@ -358,8 +358,15 @@ function sortRowsByCreation(rows) {
 }
 function dedupRows(rows) {
   if (!Array.isArray(rows) || rows.length < 2) return rows
+  // First remove rows that have no batch number AND no time entries at all.
+  // These are leftover blank starter rows from previous sessions.
+  const nonBlank = rows.filter(r => String(r.batch_no ?? '').trim() !== '' || rowHasEntries(r))
+  // If everything was blank keep one empty row so the table isn't empty
+  const cleaned = nonBlank.length > 0 ? nonBlank : rows.slice(0, 1)
+  if (cleaned.length < 2) return cleaned
+  // Then deduplicate by batch_no: keep filled rows, drop empty duplicates
   const groups = new Map()
-  rows.forEach((r, i) => {
+  cleaned.forEach((r, i) => {
     const key = String(r.batch_no ?? '').trim() || `__blank_${i}`
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(i)
@@ -367,15 +374,15 @@ function dedupRows(rows) {
   const toRemove = new Set()
   groups.forEach((indices) => {
     if (indices.length <= 1) return
-    const filled = indices.filter(i => rowHasEntries(rows[i]))
-    const empty  = indices.filter(i => !rowHasEntries(rows[i]))
+    const filled = indices.filter(i => rowHasEntries(cleaned[i]))
+    const empty  = indices.filter(i => !rowHasEntries(cleaned[i]))
     if (filled.length > 0) {
       empty.forEach(i => toRemove.add(i))
     } else {
       empty.slice(1).forEach(i => toRemove.add(i))
     }
   })
-  return toRemove.size > 0 ? rows.filter((_, i) => !toRemove.has(i)) : rows
+  return toRemove.size > 0 ? cleaned.filter((_, i) => !toRemove.has(i)) : cleaned
 }
 const sortBlobRows = b => (b && Array.isArray(b.rows)) ? { ...b, rows: sortRowsByCreation(dedupRows(b.rows)) } : b
 
@@ -529,8 +536,12 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
       // batch_no are empty, keep the first and drop the rest. This cleans up
       // the extra rows created when a Process Job Card is recreated after data loss.
       const deduped = (() => {
+        // Remove rows with no batch number and no entries
+        const nonBlank = newRows.filter(r => String(r.batch_no ?? '').trim() !== '' || rowHasEntries(r))
+        const base = nonBlank.length > 0 ? nonBlank : newRows.slice(0, 1)
+        if (base.length < 2) return base
         const groups = new Map()
-        newRows.forEach((r, i) => {
+        base.forEach((r, i) => {
           const key = String(r.batch_no ?? '').trim() || `__blank_${i}`
           if (!groups.has(key)) groups.set(key, [])
           groups.get(key).push(i)
@@ -538,15 +549,15 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
         const toRemove = new Set()
         groups.forEach((indices) => {
           if (indices.length <= 1) return
-          const filled = indices.filter(i => rowHasEntries(newRows[i]))
-          const empty  = indices.filter(i => !rowHasEntries(newRows[i]))
+          const filled = indices.filter(i => rowHasEntries(base[i]))
+          const empty  = indices.filter(i => !rowHasEntries(base[i]))
           if (filled.length > 0) {
             empty.forEach(i => toRemove.add(i))
           } else {
             empty.slice(1).forEach(i => toRemove.add(i))
           }
         })
-        return toRemove.size > 0 ? newRows.filter((_, i) => !toRemove.has(i)) : newRows
+        return toRemove.size > 0 ? base.filter((_, i) => !toRemove.has(i)) : base
       })()
 
       return { ...prev, rows: deduped.length > 0 ? sortRowsByCreation(deduped) : [emptyRow()] }
