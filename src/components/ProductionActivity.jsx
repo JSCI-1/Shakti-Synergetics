@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
+﻿import React, { useState, useEffect, useRef, useCallback } from 'react'
 import { supabase, supabaseReady } from '../supabaseClient'
 import { formatDate } from '../utils/formatDate.js'
 import { QcRecordView } from './QualityCheck/MyRecords.jsx'
@@ -13,7 +13,7 @@ import './DryerRecords.css'
 import './DryerSection.css'
 import './ProductionActivity.css'
 
-// --- Constants ---------------------------------------------------------------
+// ─── Constants ───────────────────────────────────────────────────────────────
 const TIME_SLOTS = [
   '08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00',
   '16:00', '17:00', '18:00', '19:00', '20:00', '21:00', '22:00', '23:00',
@@ -21,42 +21,42 @@ const TIME_SLOTS = [
 ]
 
 const TEMP_GROUP_1 = [
-  { key: 'temp_inlet',   label: 'Inlet',   hi: '?????' },
-  { key: 'temp_outlet',  label: 'Outlet',  hi: '??????' },
-  { key: 'temp_actual',  label: 'Actual',  hi: '????????' },
+  { key: 'temp_inlet',   label: 'Inlet',   hi: 'इनलेट' },
+  { key: 'temp_outlet',  label: 'Outlet',  hi: 'आउटलेट' },
+  { key: 'temp_actual',  label: 'Actual',  hi: 'वास्तविक' },
 ]
 const TEMP_GROUP_2 = [
   { key: 'temp_fbd1',    label: 'IFBD' },
   { key: 'temp_fbd2',    label: 'FBD' },
-  { key: 'temp_chamber', label: 'Chamber', hi: '??????' },
+  { key: 'temp_chamber', label: 'Chamber', hi: 'चैम्बर' },
 ]
 const TEMP_COLUMNS = [...TEMP_GROUP_1, ...TEMP_GROUP_2]
 
 const OTHER_COLUMNS = [
-  { key: 'atomizer_freq',  label: 'Atomizer Freq.',           hi: '???????? ???????????' },
-  { key: 'feed_fc',        label: 'Feed F.C.',                hi: '??? ??.??.' },
-  { key: 'c_pressure',     label: 'C.Pressure',               hi: '??. ????' },
-  { key: 'pressure',       label: 'Feed Pressure',            hi: '??? ????' },
-  { key: 'pt_temp',        label: 'Pt. Temp',                 hi: '????. ??????' },
-  { key: 'batch_no',       label: 'Batch No.',                hi: '??? ??.' },
-  { key: 'bags_per_hr',    label: 'No. of Bag Per Hours(25)', hi: '??? ????? ???? (25)' },
-  { key: 'bag_size_wt',    label: 'Bag Size By Wt.(25)',      hi: '??? ?? ??? (25)' },
-  { key: 'bags_per_hr_50', label: 'No. of Bag Per Hours(50/1000)', hi: '??? ????? ???? (50/1000)' },
-  { key: 'bag_size_wt_50', label: 'Bag Size By Wt(50/1000)', hi: '??? ?? ??? (50/1000)' },
-  { key: 'kg_per_hr',      label: 'Kg./Hour Production',      hi: '??????/????' },
-  { key: 'colour',         label: 'Colour/Normal/OMRI',       hi: '???/???????' },
-  { key: 'id_frequency',   label: 'I.D. Frequency',           hi: '???? ???????????' },
-  { key: 'remarks',        label: 'Remarks',                  hi: '???????' },
-  { key: 'operator_name',  label: 'Operator Name',            hi: '?????? ?? ???' },
-  { key: 'maintenance',    label: 'Maintenance',              hi: '??????' },
-  { key: 'timestamp',      label: 'Timestamp',                hi: '??? ????' },
+  { key: 'atomizer_freq',  label: 'Atomizer Freq.',           hi: 'एटमाइज़र फ्रीक्वेंसी' },
+  { key: 'feed_fc',        label: 'Feed F.C.',                hi: 'फीड एफ.सी.' },
+  { key: 'c_pressure',     label: 'C.Pressure',               hi: 'सी. दबाव' },
+  { key: 'pressure',       label: 'Feed Pressure',            hi: 'फीड दबाव' },
+  { key: 'pt_temp',        label: 'Pt. Temp',                 hi: 'पीटी. तापमान' },
+  { key: 'batch_no',       label: 'Batch No.',                hi: 'बैच नं.' },
+  { key: 'bags_per_hr',    label: 'No. of Bag Per Hours(25)', hi: 'बैग प्रति घंटा (25)' },
+  { key: 'bag_size_wt',    label: 'Bag Size By Wt.(25)',      hi: 'बैग का वजन (25)' },
+  { key: 'bags_per_hr_50', label: 'No. of Bag Per Hours(50/1000)', hi: 'बैग प्रति घंटा (50/1000)' },
+  { key: 'bag_size_wt_50', label: 'Bag Size By Wt(50/1000)', hi: 'बैग का वजन (50/1000)' },
+  { key: 'kg_per_hr',      label: 'Kg./Hour Production',      hi: 'किग्रा/घंटा' },
+  { key: 'colour',         label: 'Colour/Normal/OMRI',       hi: 'रंग/सामान्य' },
+  { key: 'id_frequency',   label: 'I.D. Frequency',           hi: 'आईडी फ्रीक्वेंसी' },
+  { key: 'remarks',        label: 'Remarks',                  hi: 'टिप्पणी' },
+  { key: 'operator_name',  label: 'Operator Name',            hi: 'ऑपरेटर का नाम' },
+  { key: 'maintenance',    label: 'Maintenance',              hi: 'रखरखाव' },
+  { key: 'timestamp',      label: 'Timestamp',                hi: 'समय टिकट' },
 ]
 
 const DRYER_LABEL  = { new: 'New Dryer', old: 'Old Dryer' }
 const EXPIRY_MS    = 36 * 60 * 60 * 1000
 const UNSAVED_MS   = 12 * 60 * 60 * 1000
 
-// --- Hook to merge history from dryer_hourly_draft ----------------------------
+// ─── Hook to merge history from dryer_hourly_draft ────────────────────────────
 function useDryerGroupWithHistory(group) {
   const [merged, setMerged] = useState(group)
   useEffect(() => {
@@ -102,7 +102,7 @@ function useDryerGroupWithHistory(group) {
           setMerged({ ...group, log_rows: nextLogRows })
         }
       } catch (e) {
-        // history merge is display-only � never block the view
+        // history merge is display-only — never block the view
         console.error('History merge error:', e)
       }
     })()
@@ -111,7 +111,7 @@ function useDryerGroupWithHistory(group) {
   return merged
 }
 
-// --- Shared helpers -----------------------------------------------------------
+// ─── Shared helpers ───────────────────────────────────────────────────────────
 function isActive(row) {
   if (!row?.last_saved_at) return false
   return Date.now() - new Date(row.last_saved_at).getTime() < EXPIRY_MS
@@ -131,7 +131,7 @@ function formatRemaining(ms) {
   return `${h}h ${m}m left`
 }
 
-const cellVal = v => (v !== undefined && v !== null && v !== '' ? v : '�')
+const cellVal = v => (v !== undefined && v !== null && v !== '' ? v : '—')
 
 const MAINTENANCE_OPTIONS = [
   { key: 'shifter_screen', label: 'Shifter-Screen Cleaning' },
@@ -158,18 +158,18 @@ function ReadonlyCell({ value, isTemp, row, field }) {
       <div className="drec-cell-val">
         {display
           ? (caution
-              ? <span style={CAUTION_STYLE} title={caution === 'high' ? '? Value is greater than the limit' : '? Value is smaller than the limit'}>{display}</span>
+              ? <span style={CAUTION_STYLE} title={caution === 'high' ? '⚠ Value is greater than the limit' : '⚠ Value is smaller than the limit'}>{display}</span>
               : display)
-          : <span className="drec-blank">�</span>}
+          : <span className="drec-blank">—</span>}
       </div>
       {hasHist && <DryerFieldHistory row={row} field={field} />}
     </td>
   )
 }
 
-// --- Dryer helpers ------------------------------------------------------------
+// ─── Dryer helpers ────────────────────────────────────────────────────────────
 function groupHeader(g) {
-  return [DRYER_LABEL[g.dryerType] || g.dryerType, formatDate(g.date)].filter(Boolean).join(' � ')
+  return [DRYER_LABEL[g.dryerType] || g.dryerType, formatDate(g.date)].filter(Boolean).join(' — ')
 }
 
 const MAINT_OPTS = [
@@ -178,17 +178,17 @@ const MAINT_OPTS = [
 ]
 
 function renderMaintenanceCell(m) {
-  if (typeof m === 'string') { try { m = JSON.parse(m) } catch { return '�' } }
-  if (!m || typeof m !== 'object') return '�'
+  if (typeof m === 'string') { try { m = JSON.parse(m) } catch { return '—' } }
+  if (!m || typeof m !== 'object') return '—'
   const lines = []
   MAINT_OPTS.forEach(([k, label]) => {
     const iso = m[k]
     if (iso) {
       const t = new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true })
-      lines.push(`${label} � ${t}`)
+      lines.push(`${label} — ${t}`)
     }
   })
-  if (!lines.length) return '�'
+  if (!lines.length) return '—'
   return <span style={{ whiteSpace: 'pre-line', fontSize: '10px' }}>{lines.join('\n')}</span>
 }
 
@@ -211,11 +211,11 @@ function groupRows(rows) {
   return Array.from(groups.values()).sort((a, b) => a.dryerType.localeCompare(b.dryerType))
 }
 
-// --- Dryer components ---------------------------------------------------------
+// ─── Dryer components ─────────────────────────────────────────────────────────
 function ActivityTable({ group }) {
   const presentHours = TIME_SLOTS.filter(h => group.hours[h])
   if (!presentHours.length) {
-    return <div className="pa-empty-hours">No hours shared yet. / ??? ?? ??? ???? ???? ???? ???? ????</div>
+    return <div className="pa-empty-hours">No hours shared yet. / अभी तक कोई घंटा साझा नहीं किया गया।</div>
   }
   
   // Build log_rows array in the same format as DryerRecords uses
@@ -272,39 +272,39 @@ function ActivityTable({ group }) {
             <thead>
               <tr className="dr-thead-r1">
                 <th className="dr-th-time" rowSpan={2}>
-                  Time<br /><span className="dr-hi">???</span>
+                  Time<br /><span className="dr-hi">समय</span>
                 </th>
                 <th className="dr-temperature-group" colSpan={3}>
-                  Temperature Deg. Cent.<br /><span className="dr-hi">?????? (�C)</span>
+                  Temperature Deg. Cent.<br /><span className="dr-hi">तापमान (°C)</span>
                 </th>
                 <th className="dr-temperature-group" colSpan={3}>
-                  Temperature Deg. Cent.<br /><span className="dr-hi">?????? (�C)</span>
+                  Temperature Deg. Cent.<br /><span className="dr-hi">तापमान (°C)</span>
                 </th>
-                <th rowSpan={2}>Atomizer Freq.<br /><span className="dr-hi">???????? ???????????</span></th>
-                <th rowSpan={2}>Feed F.C.<br /><span className="dr-hi">??? ??.??.</span></th>
-                <th rowSpan={2}>C.Pressure<br /><span className="dr-hi">??. ????</span></th>
-                <th rowSpan={2}>Feed Pressure<br /><span className="dr-hi">??? ????</span></th>
-                <th rowSpan={2}>Pt. Temp<br /><span className="dr-hi">????. ??????</span></th>
-                <th rowSpan={2}>Batch No.<br /><span className="dr-hi">??? ??.</span></th>
-                <th rowSpan={2}>No. of Bag Per Hours(25)<br /><span className="dr-hi">??? ????? ???? (25)</span></th>
-                <th rowSpan={2}>Bag Size By Wt.(25)<br /><span className="dr-hi">??? ?? ??? (25)</span></th>
-                <th rowSpan={2}>No. of Bag Per Hours(50/1000)<br /><span className="dr-hi">??? ????? ???? (50/1000)</span></th>
-                <th rowSpan={2}>Bag Size By Wt(50/1000)<br /><span className="dr-hi">??? ?? ??? (50/1000)</span></th>
-                <th rowSpan={2}>Kg./Hour Production<br /><span className="dr-hi">??????/????</span></th>
-                <th rowSpan={2}>Colour/Normal/OMRI<br /><span className="dr-hi">???/???????</span></th>
-                <th rowSpan={2}>I.D. Frequency<br /><span className="dr-hi">???? ???????????</span></th>
-                <th rowSpan={2}>Remarks<br /><span className="dr-hi">???????</span></th>
-                <th rowSpan={2}>Operator Name<br /><span className="dr-hi">?????? ?? ???</span></th>
-                <th rowSpan={2}>Maintenance<br /><span className="dr-hi">??????</span></th>
-                <th rowSpan={2}>Timestamp<br /><span className="dr-hi">??? ????</span></th>
+                <th rowSpan={2}>Atomizer Freq.<br /><span className="dr-hi">एटमाइज़र फ्रीक्वेंसी</span></th>
+                <th rowSpan={2}>Feed F.C.<br /><span className="dr-hi">फीड एफ.सी.</span></th>
+                <th rowSpan={2}>C.Pressure<br /><span className="dr-hi">सी. दबाव</span></th>
+                <th rowSpan={2}>Feed Pressure<br /><span className="dr-hi">फीड दबाव</span></th>
+                <th rowSpan={2}>Pt. Temp<br /><span className="dr-hi">पीटी. तापमान</span></th>
+                <th rowSpan={2}>Batch No.<br /><span className="dr-hi">बैच नं.</span></th>
+                <th rowSpan={2}>No. of Bag Per Hours(25)<br /><span className="dr-hi">बैग प्रति घंटा (25)</span></th>
+                <th rowSpan={2}>Bag Size By Wt.(25)<br /><span className="dr-hi">बैग का वजन (25)</span></th>
+                <th rowSpan={2}>No. of Bag Per Hours(50/1000)<br /><span className="dr-hi">बैग प्रति घंटा (50/1000)</span></th>
+                <th rowSpan={2}>Bag Size By Wt(50/1000)<br /><span className="dr-hi">बैग का वजन (50/1000)</span></th>
+                <th rowSpan={2}>Kg./Hour Production<br /><span className="dr-hi">किग्रा/घंटा</span></th>
+                <th rowSpan={2}>Colour/Normal/OMRI<br /><span className="dr-hi">रंग/सामान्य</span></th>
+                <th rowSpan={2}>I.D. Frequency<br /><span className="dr-hi">आईडी फ्रीक्वेंसी</span></th>
+                <th rowSpan={2}>Remarks<br /><span className="dr-hi">टिप्पणी</span></th>
+                <th rowSpan={2}>Operator Name<br /><span className="dr-hi">ऑपरेटर का नाम</span></th>
+                <th rowSpan={2}>Maintenance<br /><span className="dr-hi">रखरखाव</span></th>
+                <th rowSpan={2}>Timestamp<br /><span className="dr-hi">समय टिकट</span></th>
               </tr>
               <tr className="dr-thead-r2">
-                <th className="dr-temp-subheader">Inlet<br /><span className="dr-hi">?????</span></th>
-                <th className="dr-temp-subheader">Outlet<br /><span className="dr-hi">??????</span></th>
-                <th className="dr-temp-subheader">Actual<br /><span className="dr-hi">????????</span></th>
+                <th className="dr-temp-subheader">Inlet<br /><span className="dr-hi">इनलेट</span></th>
+                <th className="dr-temp-subheader">Outlet<br /><span className="dr-hi">आउटलेट</span></th>
+                <th className="dr-temp-subheader">Actual<br /><span className="dr-hi">वास्तविक</span></th>
                 <th className="dr-temp-subheader">IFBD</th>
                 <th className="dr-temp-subheader">FBD</th>
-                <th className="dr-temp-subheader">Chamber<br /><span className="dr-hi">??????</span></th>
+                <th className="dr-temp-subheader">Chamber<br /><span className="dr-hi">चैम्बर</span></th>
               </tr>
             </thead>
 
@@ -363,7 +363,7 @@ function ActivityTable({ group }) {
                     <td className="dr-td-operator">
                       {row.operator_name
                         ? <span className="dr-operator-badge">{row.operator_name}</span>
-                        : <span className="dr-ts-empty">�</span>}
+                        : <span className="dr-ts-empty">—</span>}
                     </td>
 
                     {/* Maintenance */}
@@ -378,14 +378,14 @@ function ActivityTable({ group }) {
                         })
                         return (
                           <div key={opt.key} className="dr-maint-opt">
-                            <span className="drec-maint-check">?</span>
+                            <span className="drec-maint-check">✓</span>
                             <span className="dr-maint-label">{opt.label}</span>
                             {label && <span className="dr-maint-time">{label}</span>}
                           </div>
                         )
                       })}
                       {!MAINTENANCE_OPTIONS.some(opt => !!(row.maintenance || {})[opt.key]) && (
-                        <span className="dr-ts-empty">�</span>
+                        <span className="dr-ts-empty">—</span>
                       )}
                       <DryerFieldHistory row={row} field="maintenance" />
                     </td>
@@ -396,7 +396,7 @@ function ActivityTable({ group }) {
                         ? <span className="dr-ts-badge" style={{ whiteSpace: 'pre-line' }}>{row.timestamp}</span>
                         : trail && typeof trail === 'string' && trail.trim()
                         ? <span className="dr-ts-badge" style={{ whiteSpace: 'pre-line' }}>{trail}</span>
-                        : <span className="dr-ts-empty">�</span>}
+                        : <span className="dr-ts-empty">—</span>}
                     </td>
                   </tr>
                 )
@@ -428,21 +428,21 @@ function DryerGroupCard({ g }) {
   
   const isInProgress = g.status === 'in_progress'
   const statusColor = isInProgress ? '#ff9800' : '#4caf50'
-  const statusLabel = isInProgress ? '?? In Progress' : '? Saved'
+  const statusLabel = isInProgress ? '🔄 In Progress' : '✅ Saved'
   
   return (
     <div className={`pa-group pa-group-${g.dryer_type}`}>
       <div className="pa-group-header" style={{ cursor: 'pointer' }} onClick={() => setOpen(o => !o)}>
         <span className="pa-group-title">
-          <span className="pa-group-icon" aria-hidden="true">???</span>
+          <span className="pa-group-icon" aria-hidden="true">🌡️</span>
           {groupHeader(g)}
         </span>
         <span style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
           <span style={{ fontSize: '12px', fontWeight: 600, color: statusColor }}>
             {statusLabel}
           </span>
-          <span className="pa-24h-pill">?? Showing lasts upto 36 hours only</span>
-          <span style={{ fontSize: '0.85rem', color: '#fff' }}>{open ? '?' : '?'}</span>
+          <span className="pa-24h-pill">🕐 Showing lasts upto 36 hours only</span>
+          <span style={{ fontSize: '0.85rem', color: '#fff' }}>{open ? '▼' : '▶'}</span>
         </span>
       </div>
       {open && (
@@ -450,7 +450,7 @@ function DryerGroupCard({ g }) {
           <div className="pa-group-meta">
             <span className="pa-meta-item"><span className="pa-meta-k">Batch No.</span><span className="pa-meta-v">{cellVal(g.batchNo)}</span></span>
             <span className="pa-meta-item"><span className="pa-meta-k">Shift</span><span className="pa-meta-v">{cellVal(g.shift)}</span></span>
-            <span className="pa-meta-item"><span className="pa-meta-k">{isInProgress ? 'Last Update' : 'Submitted'}</span><span className="pa-meta-v">{submittedAt ? stamp12hr(submittedAt) : '�'}</span></span>
+            <span className="pa-meta-item"><span className="pa-meta-k">{isInProgress ? 'Last Update' : 'Submitted'}</span><span className="pa-meta-v">{submittedAt ? stamp12hr(submittedAt) : '—'}</span></span>
             {!isInProgress && (
               <span className="pa-meta-item">
                 <span className="pa-meta-k">Remaining</span>
@@ -465,12 +465,12 @@ function DryerGroupCard({ g }) {
   )
 }
 
-// --- BlockTitle ---------------------------------------------------------------
+// ─── BlockTitle ───────────────────────────────────────────────────────────────
 function BlockTitle({ open, onClick, children }) {
   return (
     <h2 className="pa-block-title">
       <button type="button" className="pa-block-toggle" onClick={onClick} aria-expanded={open}>
-        <span className="pa-block-caret" aria-hidden="true">{open ? '?' : '?'}</span>
+        <span className="pa-block-caret" aria-hidden="true">{open ? '▼' : '▶'}</span>
         <span className="pa-block-name">{children}</span>
         <span className="pa-block-hint">{open ? 'Click to hide' : 'Click to view last 36 hours'}</span>
       </button>
@@ -478,7 +478,7 @@ function BlockTitle({ open, onClick, children }) {
   )
 }
 
-// --- Main component -----------------------------------------------------------
+// ─── Main component ───────────────────────────────────────────────────────────
 export default function ProductionActivity() {
   const [rows,    setRows]    = useState([])
   const [loading, setLoading] = useState(true)
@@ -534,7 +534,7 @@ export default function ProductionActivity() {
     }
     const cutoff    = new Date(Date.now() - EXPIRY_MS).toISOString()
 
-    // -- Dryer Table fetch (Saved records + recent live records) --------------------
+    // ── Dryer Table fetch (Saved records + recent live records) ────────────────────
     try {
       const now = Date.now()
       const dryerMap = new Map()
@@ -652,10 +652,10 @@ export default function ProductionActivity() {
       setDryerTableRows([])
     }
 
-    // -- QC Activity fetch --------------------------------------------------
+    // ── QC Activity fetch ──────────────────────────────────────────────────
     // Fetch last 36h of QC data from TWO sources:
-    // 1. qc_live_draft � unsaved drafts (what operators are currently filling)
-    // 2. quality_control_records � saved records (what was completed)
+    // 1. qc_live_draft — unsaved drafts (what operators are currently filling)
+    // 2. quality_control_records — saved records (what was completed)
     // Then merge and deduplicate by (tab, batch_no, date, dryer).
     try {
       const cutoffQc  = new Date(Date.now() - EXPIRY_MS).toISOString()
@@ -774,15 +774,15 @@ export default function ProductionActivity() {
 
   return (
     <div className="pa-wrapper">
-      {/* -- Header -- */}
+      {/* ── Header ── */}
       <div className="pa-header">
         <div className="pa-header-left">
-          <span className="pa-header-icon" aria-hidden="true">??</span>
+          <span className="pa-header-icon" aria-hidden="true">📊</span>
           <div>
             <div className="pa-title">Activity</div>
             <div className="pa-subtitle">
-              Live records from Dryer Operator, Quality Control, Batch Operator and Slurry Operator � View only{' '}
-              <span className="pa-subtitle-hi">| ???? ????? ?? ???</span>
+              Live records from Dryer Operator, Quality Control, Batch Operator and Slurry Operator — View only{' '}
+              <span className="pa-subtitle-hi">| केवल पढ़ने के लिए</span>
             </div>
           </div>
         </div>
@@ -792,17 +792,17 @@ export default function ProductionActivity() {
             <div className="pa-live-text">
               <div className="pa-live-title">Live Updates</div>
               <div className="pa-live-sub">
-                {lastUpdated ? `Last updated: ${stamp12hr(lastUpdated)}` : 'Connecting�'}
+                {lastUpdated ? `Last updated: ${stamp12hr(lastUpdated)}` : 'Connecting…'}
               </div>
             </div>
           </div>
         </div>
       </div>
 
-      {loading && <div className="pa-status">Loading�</div>}
+      {loading && <div className="pa-status">Loading…</div>}
       {error   && <div className="pa-error">Error: {error}</div>}
 
-      {/* -- Block 1: Dryer -- */}
+      {/* ── Block 1: Dryer ── */}
       <section className="pa-block pa-block-dryer">
         <BlockTitle open={open.dryer} onClick={() => toggle('dryer')}>Dryer Operator Record</BlockTitle>
         {open.dryer && !loading && !error && dryerTableRows.length === 0 && (
@@ -842,16 +842,16 @@ export default function ProductionActivity() {
                       <td style={{ padding: '7px 10px' }}>
                         <span style={{ fontWeight: 600, color: '#7a4e1e' }}>{dryerLabel}</span>
                       </td>
-                      <td style={{ padding: '7px 10px' }}>{r.log_date ? formatDate(r.log_date) : '�'}</td>
-                      <td style={{ padding: '7px 10px' }}>{r.operator_name || '�'}</td>
-                      <td style={{ padding: '7px 10px', whiteSpace: 'nowrap' }}>{updatedAt ? stamp12hr(updatedAt) : '�'}</td>
+                      <td style={{ padding: '7px 10px' }}>{r.log_date ? formatDate(r.log_date) : '—'}</td>
+                      <td style={{ padding: '7px 10px' }}>{r.operator_name || '—'}</td>
+                      <td style={{ padding: '7px 10px', whiteSpace: 'nowrap' }}>{updatedAt ? stamp12hr(updatedAt) : '—'}</td>
                       <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? '#c0392b' : '#555', fontWeight: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? 600 : 400 }}>
-                        {remainingMs !== null ? formatRemaining(remainingMs) : '�'}
+                        {remainingMs !== null ? formatRemaining(remainingMs) : '—'}
                       </td>
                       <td style={{ padding: '7px 10px' }}>
                         {isSaved
-                          ? <span style={{ color: '#2a7a2a', fontWeight: 600 }}>? Saved</span>
-                          : <span style={{ color: '#b85c00', fontWeight: 600 }}>?? In Progress</span>}
+                          ? <span style={{ color: '#2a7a2a', fontWeight: 600 }}>✅ Saved</span>
+                          : <span style={{ color: '#b85c00', fontWeight: 600 }}>✏️ In Progress</span>}
                       </td>
                     </tr>
                   )
@@ -862,7 +862,7 @@ export default function ProductionActivity() {
         )}
       </section>
 
-      {/* -- Block 2: Quality Control -- */}
+      {/* ── Block 2: Quality Control ── */}
       <section className="pa-block pa-block-qc">
         <BlockTitle open={open.qc} onClick={() => toggle('qc')}>Quality Control Record</BlockTitle>
         {open.qc && !loading && qcSorted.length === 0 && (
@@ -896,8 +896,8 @@ export default function ProductionActivity() {
                   const gradeOrMaterial = r.tab === 'fg'
                     ? gradeLabel(v.grade || r.grade)
                     : r.tab === 'rm'
-                    ? (v.material || v.selected || '�')
-                    : '�'
+                    ? (v.material || v.selected || '—')
+                    : '—'
                   return (
                     <tr
                       key={r.id}
@@ -907,18 +907,18 @@ export default function ProductionActivity() {
                       <td style={{ padding: '7px 10px' }}>
                         <span style={{ fontWeight: 600, color: '#7a4e1e' }}>{TAB_LABEL[r.tab] || r.tab}</span>
                       </td>
-                      <td style={{ padding: '7px 10px' }}>{r.batch_no || v.batch_no || '�'}</td>
-                      <td style={{ padding: '7px 10px' }}>{v.date ? formatDate(v.date) : (r.date ? formatDate(r.date) : '�')}</td>
+                      <td style={{ padding: '7px 10px' }}>{r.batch_no || v.batch_no || '—'}</td>
+                      <td style={{ padding: '7px 10px' }}>{v.date ? formatDate(v.date) : (r.date ? formatDate(r.date) : '—')}</td>
                       <td style={{ padding: '7px 10px' }}>{gradeOrMaterial}</td>
-                      <td style={{ padding: '7px 10px' }}>{v.tested_by || '�'}</td>
-                      <td style={{ padding: '7px 10px', whiteSpace: 'nowrap' }}>{displayTime ? stamp12hr(displayTime) : '�'}</td>
+                      <td style={{ padding: '7px 10px' }}>{v.tested_by || '—'}</td>
+                      <td style={{ padding: '7px 10px', whiteSpace: 'nowrap' }}>{displayTime ? stamp12hr(displayTime) : '—'}</td>
                       <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? '#c0392b' : '#555', fontWeight: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? 600 : 400 }}>
-                        {remainingMs !== null ? formatRemaining(remainingMs) : '�'}
+                        {remainingMs !== null ? formatRemaining(remainingMs) : '—'}
                       </td>
                       <td style={{ padding: '7px 10px' }}>
                         {isSaved
-                          ? <span style={{ color: '#2a7a2a', fontWeight: 600 }}>? Saved</span>
-                          : <span style={{ color: '#b85c00', fontWeight: 600 }}>?? In Progress</span>}
+                          ? <span style={{ color: '#2a7a2a', fontWeight: 600 }}>✅ Saved</span>
+                          : <span style={{ color: '#b85c00', fontWeight: 600 }}>✏️ In Progress</span>}
                       </td>
                     </tr>
                   )
@@ -929,19 +929,19 @@ export default function ProductionActivity() {
         )}
       </section>
 
-      {/* -- Block 3: Batch Operator -- */}
+      {/* ── Block 3: Batch Operator ── */}
       <section className="pa-block pa-block-bo">
         <BlockTitle open={open.bo} onClick={() => toggle('bo')}>Batch Operator Record</BlockTitle>
         {open.bo && <BatchOperatorActivity />}
       </section>
 
-      {/* -- Block 4: Slurry Operator -- */}
+      {/* ── Block 4: Slurry Operator ── */}
       <section className="pa-block pa-block-bo">
         <BlockTitle open={open.so} onClick={() => toggle('so')}>Slurry Operator Record</BlockTitle>
         {open.so && <SlurryOperatorActivity />}
       </section>
 
-      {/* -- Dryer Detail Modal -- */}
+      {/* ── Dryer Detail Modal ── */}
       {modalDryerId && (() => {
         const r = dryerTableRows.find(row => row.id === modalDryerId)
         if (!r) return null
@@ -984,12 +984,12 @@ export default function ProductionActivity() {
               }}>
                 <div>
                   <div style={{ fontSize: '16px', fontWeight: '700', color: '#2d2d2d' }}>
-                    {dryerLabel} � {formatDate(r.log_date)}
+                    {dryerLabel} — {formatDate(r.log_date)}
                   </div>
                   <div style={{ fontSize: '12px', color: '#888', marginTop: '4px' }}>
-                    {isSaved ? '? Saved Record' : '?? Live � Still Being Filled'}
-                    {' � Last Update: '}{updatedAt ? stamp12hr(updatedAt) : '�'}
-                    {' � Operator: '}{r.operator_name || '�'}
+                    {isSaved ? '✅ Saved Record' : '✏️ Live — Still Being Filled'}
+                    {' · Last Update: '}{updatedAt ? stamp12hr(updatedAt) : '—'}
+                    {' · Operator: '}{r.operator_name || '—'}
                   </div>
                 </div>
                 <button
@@ -1003,7 +1003,7 @@ export default function ProductionActivity() {
                     color: '#999'
                   }}
                 >
-                  ?
+                  ✕
                 </button>
               </div>
 
@@ -1061,7 +1061,7 @@ export default function ProductionActivity() {
         )
       })()}
 
-      {/* -- QC Detail Modal -- */}
+      {/* ── QC Detail Modal ── */}
       {modalQcId && (() => {
         const r = qcSorted.find(row => row.id === modalQcId)
         if (!r) return null
@@ -1074,8 +1074,8 @@ export default function ProductionActivity() {
         const gradeOrMaterial = r.tab === 'fg'
           ? gradeLabel(v.grade || r.grade)
           : r.tab === 'rm'
-          ? (v.material || v.selected || '�')
-          : '�'
+          ? (v.material || v.selected || '—')
+          : '—'
         
         return (
           <div style={{
@@ -1112,12 +1112,12 @@ export default function ProductionActivity() {
               }}>
                 <div>
                   <div style={{ fontSize: '16px', fontWeight: '700', color: '#2d2d2d' }}>
-                    {tabLabel} � {gradeOrMaterial}
+                    {tabLabel} — {gradeOrMaterial}
                   </div>
                   <div style={{ fontSize: '12px', color: '#888', marginTop: '4px' }}>
-                    {isSaved ? '? Saved Record' : '?? Live � Still Being Filled'}
-                    {' � Last Update: '}{displayTime ? stamp12hr(displayTime) : '�'}
-                    {' � Tested By: '}{v.tested_by || '�'}
+                    {isSaved ? '✅ Saved Record' : '✏️ Live — Still Being Filled'}
+                    {' · Last Update: '}{displayTime ? stamp12hr(displayTime) : '—'}
+                    {' · Tested By: '}{v.tested_by || '—'}
                   </div>
                 </div>
                 <button
@@ -1131,7 +1131,7 @@ export default function ProductionActivity() {
                     color: '#999'
                   }}
                 >
-                  ?
+                  ✕
                 </button>
               </div>
 
@@ -1152,5 +1152,4 @@ export default function ProductionActivity() {
     </div>
   )
 }
-
 
