@@ -2625,17 +2625,17 @@ export default function QualityCheck({ user }) {
   }
 
   // ═══════════════════════════════════════════════════════════════════════════
-  // QC ACTIVITY LIVE — push to qc_activity_live (migration 073)
+  // QC ACTIVITY LIVE — push to qc_live_draft (Migration 076)
   // ---------------------------------------------------------------------------
-  // Pushes the current form state to qc_activity_live on every identity or
+  // Pushes the current form state to qc_live_draft on every identity or
   // value change while the operator types. Uses state only — no DOM reading.
   // Dedup key: (uid, tab, batch_no, date, dryer). One row per operator per
   // unique (tab, batch_no, date, dryer) combination.
   //   • identity/value change → upsert (saved=false, updated_at=now)
   //   • Save succeeds         → upsert (saved=true, saved_at=now)
   //   • Reset / clear         → delete the unsaved row
-  //   • 12h idle unsaved      → cleaned up by qc_activity_live_cleanup()
-  //   • 36h after save        → cleaned up by qc_activity_live_cleanup()
+  //   • 12h idle unsaved      → cleaned up by qc_live_draft_cleanup()
+  //   • 36h after save        → cleaned up by qc_live_draft_cleanup()
   // ═══════════════════════════════════════════════════════════════════════════
 
   const liveTimerRef  = useRef(null)
@@ -2731,7 +2731,7 @@ export default function QualityCheck({ user }) {
       const [, prevBatch, prevDate, prevDryer] = prevKey.split('|')
       liveSigRef.current[prevKey] = ''
       delete liveAlreadySavedRef.current[prevKey]
-      supabase.from('qc_activity_live')
+      supabase.from('qc_live_draft')
         .delete()
         .eq('uid', uid).eq('tab', tab)
         .eq('batch_no', prevBatch).eq('date', prevDate).eq('dryer', prevDryer)
@@ -2765,7 +2765,7 @@ export default function QualityCheck({ user }) {
           return
         }
         // Not saved yet — safe to push
-        supabase.from('qc_activity_live').upsert({
+        supabase.from('qc_live_draft').upsert({
           uid,
           tab,
           batch_no: batchNo,
@@ -2795,7 +2795,7 @@ export default function QualityCheck({ user }) {
     // Clear sig so the next unsaved push for a new batch is not blocked
     const key = liveKey(tab, batchNo, date_, dryer_)
     liveSigRef.current[key] = ''
-    supabase.from('qc_activity_live').upsert({
+    supabase.from('qc_live_draft').upsert({
       uid,
       tab,
       batch_no: batchNo,
@@ -2820,7 +2820,7 @@ export default function QualityCheck({ user }) {
     delete liveAlreadySavedRef.current[key]
     delete livePrevKeyRef.current[tab]   // reset so next entry starts fresh
     if (!batchNo && !date_) return
-    supabase.from('qc_activity_live')
+    supabase.from('qc_live_draft')
       .delete()
       .eq('uid', uid).eq('tab', tab)
       .eq('batch_no', batchNo).eq('date', date_).eq('dryer', dryer_)
@@ -2851,7 +2851,7 @@ export default function QualityCheck({ user }) {
   // Housekeeping on mount.
   useEffect(() => {
     if (!supabaseReady || !supabase) return
-    Promise.resolve(supabase.rpc('qc_activity_live_cleanup')).catch(() => {})
+    Promise.resolve(supabase.rpc('qc_live_draft_cleanup')).catch(() => {})
     return () => clearTimeout(liveTimerRef.current)
   }, [])  // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -4412,3 +4412,4 @@ export default function QualityCheck({ user }) {
     </div>
   )
 }
+
