@@ -663,6 +663,14 @@ function computeRowSusp(br, suspInputs) {
 // ─────────────────────────────────────────────────────────────
 export default function QualityCheck({ user }) {
   const uid = useUserId()
+  // Get the REAL authenticated user ID from Supabase for RLS checks
+  const [realUid, setRealUid] = useState(null)
+  useEffect(() => {
+    if (!supabaseReady || !supabase) return
+    supabase.auth.getUser().then(({ data }) => {
+      if (data?.user?.id) setRealUid(data.user.id)
+    })
+  }, [supabaseReady, supabase])
 
   // Auto-fill testedBy with logged-in user's name (falls back to empty for manual entry)
   const userName = user?.name || ''
@@ -2712,7 +2720,7 @@ export default function QualityCheck({ user }) {
   }
 
   function pushLiveActivity(tab) {
-    if (!supabaseReady || !supabase || !uid) return
+    if (!supabaseReady || !supabase || !realUid) return
     const values = buildLiveValues(tab)
     if (!values) return
 
@@ -2733,7 +2741,7 @@ export default function QualityCheck({ user }) {
       delete liveAlreadySavedRef.current[prevKey]
       supabase.from('qc_live_draft')
         .delete()
-        .eq('uid', uid).eq('tab', tab)
+        .eq('uid', realUid).eq('tab', tab)
         .eq('batch_no', prevBatch).eq('date', prevDate)
         .then(({ error }) => { if (error) console.warn('[QC Live] stale delete failed:', error.message) })
     }
@@ -2765,7 +2773,7 @@ export default function QualityCheck({ user }) {
         }
         // Not saved yet — safe to push
         supabase.from('qc_live_draft').upsert({
-          uid,
+          uid: realUid,
           tab,
           batch_no: batchNo,
           date:     date_,
@@ -2784,7 +2792,7 @@ export default function QualityCheck({ user }) {
   }
 
   function markLiveSaved(tab, row) {
-    if (!supabaseReady || !supabase || !uid || !row) return
+    if (!supabaseReady || !supabase || !realUid || !row) return
     const values = row.values || {}
     const batchNo = String(values.batch_no || '').trim()
     const date_   = String(values.date     || '').trim()
@@ -2795,7 +2803,7 @@ export default function QualityCheck({ user }) {
     const key = liveKey(tab, batchNo, date_, dryer_)
     liveSigRef.current[key] = ''
     supabase.from('qc_live_draft').upsert({
-      uid,
+      uid: realUid,
       tab,
       batch_no: batchNo,
       date:     date_,
@@ -2809,7 +2817,7 @@ export default function QualityCheck({ user }) {
   }
 
   function discardLiveActivity(tab) {
-    if (!supabaseReady || !supabase || !uid) return
+    if (!supabaseReady || !supabase || !realUid) return
     const batchNo = tab === 'rm' ? (rmDraft?.batchNo || '') : tab === 'ip' ? (ipDraft?.batchNo || '') : (fgBatchNo || '')
     const date_   = tab === 'rm' ? (rmDraft?.date   || '') : tab === 'ip' ? (ipDraft?.date   || '') : (date || '')
     const key = liveKey(tab, batchNo, date_, '')
@@ -2819,7 +2827,7 @@ export default function QualityCheck({ user }) {
     if (!batchNo && !date_) return
     supabase.from('qc_live_draft')
       .delete()
-      .eq('uid', uid).eq('tab', tab)
+      .eq('uid', realUid).eq('tab', tab)
       .eq('batch_no', batchNo).eq('date', date_)
       .then(({ error }) => { if (error) console.warn('[QC Live] discard failed:', error.message) })
   }
