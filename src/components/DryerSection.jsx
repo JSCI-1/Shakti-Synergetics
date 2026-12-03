@@ -1613,6 +1613,7 @@ function DryerForm({
       return {
         ...emptyRow(),
         ...v,
+        last_saved_at: d.last_saved_at,  // preserve per-hour save timestamp
         maintenance: (v.maintenance && typeof v.maintenance === 'object' && !Array.isArray(v.maintenance))
           ? { shifter_screen: '', atomizer_water: '', ...v.maintenance }
           : { shifter_screen: '', atomizer_water: '' },

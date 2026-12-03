@@ -1,0 +1,10 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    "Dryer upsert overwrites across dryers/shifts — production_date UNIQUE means the second dryer to submit in a day silently replaces the first's total_kg. Accumulate with total_kg = daily_production.total_kg + EXCLUDED.total_kg in the upsert, or restore the per-shift/per-dryer-type unique key.",
+    "saveFgUsed can zero total_kg — it upserts { total_kg: prodBalance?.todayTotal ?? 0 }. When the FG tab loads before any production row exists, todayTotal is null, the fallback writes total_kg = 0. Fix: remove total_kg from the saveFgUsed upsert entirely; let only the Dryer side own that column.",
+    "qc_select policy includes Dryer Operator but is named for QC — add a comment in the migration clarifying that dryer operators need SELECT to verify their own submissions, so the policy name does not mislead future maintainers.",
+    "fetchProdBalance fires on tab switch only ([activeTab] dep array) — if the user sets a historical date while on the FG tab, the balance does not re-fetch. Adds date to the dependency array or make the fetch date-aware."
+  ],
+  "reviewDoc": "c:\\Users\\tokek\\Nashik JSCI\\shakti-synergetics\\.agents\\tasks\\review.md"
+}

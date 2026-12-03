@@ -739,6 +739,40 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
       deleteSharedDraft('batch_traceability', submittedDate)
       // Keep showing what was just saved (now read-only) with the note.
       setSavedInfo({ created_at: new Date().toISOString() })
+      
+      // Trigger batch email for Batch Traceability
+      try {
+        const { error: emailErr } = await supabase.functions.invoke('send-batch-email', {
+          body: {
+            kind: 'traceability',
+            dedup_key: `bt-${form.date}-${Date.now()}`,
+            subject: `Batch Traceability Records - ${form.date}`,
+            file_name: `batch-traceability-${form.date}.xlsx`,
+            summary: [
+              ['Date', form.date || ''],
+              ['Checked By', form.checked_by || ''],
+              ['Approved By', form.approved_by || ''],
+              ['Status', 'Saved'],
+            ],
+            trace: {
+              date: form.date || '',
+              saved_at: new Date().toISOString(),
+              checked_by: form.checked_by || '',
+              approved_by: form.approved_by || '',
+              rows: form.rows || [],
+              totals: {
+                hs1: form.total_hs1 || '',
+                hs2: form.total_hs2 || '',
+                hs3: form.total_hs3 || '',
+                nm: form.total_nm || '',
+              },
+            },
+          }
+        })
+        if (emailErr) console.error('Email trigger failed:', emailErr.message)
+      } catch (err) {
+        console.error('Email function error:', err.message)
+      }
     }
   }
 

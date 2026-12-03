@@ -1,0 +1,7 @@
+{
+  "task_id": "task-dryer-edit-history",
+  "task_description": "Add in-place EDIT with per-field history and a row-level timestamp trail to the Dryer Operator hourly log, persisted as JSONB in dryer_hourly_draft.values, synced one-way to Google Sheets. Four coupled layers kept consistent by the values JSONB contract: (1) React DryerSection edit mode + Save Changes/Cancel + Timestamp trail; (2) a new migration 047 re-creating the dryer hourly trigger so a genuine edit mints a new event_id while no-op/replay dedups; (3) Apps Script cell rebuild (value+edit ts on top, newest-first Previous lines, in place); (4) verification (frontend build + isolated-env DB/Apps-Script checklist mapped to Acceptance Tests 1-9). Honors approval: finalized hours NOT editable (Option A); read-before-write + merge-by-ts + last_saved_at optimistic guard ON (bounded retry 3, non-destructive conflict UI).",
+  "status": "completed",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003", "FEAT-004"],
+  "blocked_reason": null
+}

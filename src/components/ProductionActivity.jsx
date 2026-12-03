@@ -2,13 +2,15 @@
 import { supabase, supabaseReady } from '../supabaseClient'
 import { formatDate } from '../utils/formatDate.js'
 import { QcRecordView } from './QualityCheck/MyRecords.jsx'
-import './QualityCheck/QualityCheck.css'
 import './QualityCheck/MyRecords.css'
 import { computeDryerTotals } from '../utils/dryerTotals.js'
-import DryerFieldHistory from './DryerFieldHistory.jsx'
+import DryerFieldHistory, { hasFieldHistory } from './DryerFieldHistory.jsx'
 import BatchOperatorActivity from './BatchOperatorActivity.jsx'
 import SlurryOperatorActivity from './SlurryOperatorActivity.jsx'
 import { Bags25TotalCell, Bags5010TotalCell, KgTotalCell, TotalsLeadCell } from './DryerTotalCell.jsx'
+import { mergeHistoryByTs } from './dryerHistory.js'
+import './DryerRecords.css'
+import './DryerSection.css'
 import './ProductionActivity.css'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -53,16 +55,61 @@ const OTHER_COLUMNS = [
 const DRYER_LABEL  = { new: 'New Dryer', old: 'Old Dryer' }
 const EXPIRY_MS    = 36 * 60 * 60 * 1000
 const UNSAVED_MS   = 12 * 60 * 60 * 1000
-const QC_TAB_LABEL = { rm: 'Raw Material', ip: 'In-Process', fg: 'Finished Goods' }
-const GRADE_LABELS = {
-  export: 'UPL Export Grade', omri: 'UPL OMRI Grade', colour: 'Colour',
-  sumitomo: 'SUMITOMO', hemani_v: 'HEMANI UNIT V',
-  lohiya: 'LOHIYA', adama: 'ADAMA', biostadt: 'BIOSTADT',
-  sanaca: 'Sanaca Dubai', villacrop: 'Villa Crop', yellowstone: 'CropSure',
-  pratasha: 'Pratasha', haychem: 'Haychem', farmalinx: 'Farmalinx',
-  mcdonald: 'McDonald', iffco: 'IFFCO',
+
+// ─── Hook to merge history from dryer_hourly_draft ────────────────────────────
+function useDryerGroupWithHistory(group) {
+  const [merged, setMerged] = useState(group)
+  useEffect(() => {
+    setMerged(group)
+    if (!group || !group.log_rows || !supabaseReady || !supabase || !group.dryer_type || !group.log_date) return
+    let cancelled = false
+    ;(async () => {
+      try {
+        const { data, error } = await supabase
+          .from('dryer_hourly_draft')
+          .select('hour, values, last_saved_at')
+          .eq('dryer_type', group.dryer_type)
+          .eq('log_date', group.log_date)
+        if (cancelled || error || !Array.isArray(data) || data.length === 0) {
+          return
+        }
+        // latest save per hour
+        const byHour = {}
+        data.forEach(d => {
+          const prev = byHour[d.hour]
+          const t = d.last_saved_at ? new Date(d.last_saved_at).getTime() : 0
+          const pt = prev && prev.last_saved_at ? new Date(prev.last_saved_at).getTime() : -1
+          if (!prev || t >= pt) byHour[d.hour] = d
+        })
+        
+        let changed = false
+        const nextLogRows = (group.log_rows || []).map((r, i) => {
+          if (!r || typeof r !== 'object') return r
+          const slot = TIME_SLOTS[i]
+          const d = byHour[slot]
+          if (!d || !d.values || typeof d.values !== 'object') return r
+          
+          const hasDraftHist = d.values.__hist && typeof d.values.__hist === 'object'
+            && Object.keys(d.values.__hist).length > 0
+          if (hasDraftHist) {
+            changed = true
+            return mergeHistoryByTs(d.values, r)
+          }
+          return r
+        })
+        
+        if (changed && !cancelled) {
+          setMerged({ ...group, log_rows: nextLogRows })
+        }
+      } catch (e) {
+        // history merge is display-only — never block the view
+        console.error('History merge error:', e)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [group])
+  return merged
 }
-function gradeLabel(g) { return GRADE_LABELS[g] || (g && g !== 'normal' ? g : 'Normal') }
 
 // ─── Shared helpers ───────────────────────────────────────────────────────────
 function isActive(row) {
@@ -85,6 +132,40 @@ function formatRemaining(ms) {
 }
 
 const cellVal = v => (v !== undefined && v !== null && v !== '' ? v : '—')
+
+const MAINTENANCE_OPTIONS = [
+  { key: 'shifter_screen', label: 'Shifter-Screen Cleaning' },
+  { key: 'atomizer_water', label: 'Running the Atomizer on Water' },
+]
+
+// Out-of-limit underline styling
+const CAUTION_STYLE = {
+  textDecoration: 'underline',
+  textDecorationColor: '#000',
+  textDecorationThickness: '2px',
+  textUnderlineOffset: '2px',
+  fontWeight: 700,
+  cursor: 'help',
+}
+
+function ReadonlyCell({ value, isTemp, row, field }) {
+  const display = (value ?? '').toString().trim()
+  const hasHist = !!field && hasFieldHistory(row, field)
+  const caution = field && row && row.__cautions && typeof row.__cautions === 'object'
+    ? row.__cautions[field] : undefined
+  return (
+    <td className={isTemp ? 'drec-temp-cell' : ''} style={hasHist ? { verticalAlign: 'middle' } : undefined}>
+      <div className="drec-cell-val">
+        {display
+          ? (caution
+              ? <span style={CAUTION_STYLE} title={caution === 'high' ? '⚠ Value is greater than the limit' : '⚠ Value is smaller than the limit'}>{display}</span>
+              : display)
+          : <span className="drec-blank">—</span>}
+      </div>
+      {hasHist && <DryerFieldHistory row={row} field={field} />}
+    </td>
+  )
+}
 
 // ─── Dryer helpers ────────────────────────────────────────────────────────────
 function groupHeader(g) {
@@ -136,102 +217,232 @@ function ActivityTable({ group }) {
   if (!presentHours.length) {
     return <div className="pa-empty-hours">No hours shared yet. / अभी तक कोई घंटा साझा नहीं किया गया।</div>
   }
-  const kgIdx = OTHER_COLUMNS.findIndex(c => c.key === 'kg_per_hr')
-  let kgSum = 0, kgAny = false
-  presentHours.forEach(h => {
-    const n = parseFloat(group.hours[h]?.kg_per_hr)
-    if (!isNaN(n)) { kgSum += n; kgAny = true }
+  
+  // Build log_rows array in the same format as DryerRecords uses
+  const log_rows = TIME_SLOTS.map((slot, i) => {
+    const v = group.hours[slot]
+    if (!v) return {}
+    
+    // Generate timestamp from __ts data if timestamp field is empty
+    let displayTimestamp = v.timestamp || ''
+    if (!displayTimestamp && v.__ts && typeof v.__ts === 'object') {
+      const isoTimestamps = Object.values(v.__ts).filter(ts => typeof ts === 'string' && ts)
+      if (isoTimestamps.length > 0) {
+        try {
+          const tsDate = new Date(isoTimestamps[0])
+          if (!Number.isNaN(tsDate.getTime())) {
+            displayTimestamp = tsDate.toLocaleTimeString('en-IN', {
+              hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true,
+              timeZone: 'Asia/Kolkata',
+            })
+          }
+        } catch (e) {
+          // Fallback
+        }
+      }
+    }
+    
+    return {
+      ...v,
+      timestamp: displayTimestamp,
+    }
   })
-  const kgTotal = kgAny ? String(Math.round(kgSum * 1000) / 1000) : ''
-  const bagTotals = computeDryerTotals(presentHours.map(h => group.hours[h]))
-  const bags25Idx = OTHER_COLUMNS.findIndex(c => c.key === 'bags_per_hr')
+  
+  const totals = computeDryerTotals(log_rows)
+  
   return (
-    <div className="pa-table-scroll">
-      <table className="pa-table">
-        <colgroup>
-          <col className="pa-col-time" />
-          {TEMP_COLUMNS.map(c => <col key={c.key} className="pa-col-temp" />)}
-          {OTHER_COLUMNS.map(c => <col key={c.key} className="pa-col-other" />)}
-        </colgroup>
-        <thead>
-          <tr className="pa-head-r1">
-            <th className="pa-th-time" rowSpan={2}>Time<br /><span className="pa-th-hi">समय</span></th>
-            <th className="pa-th-group" colSpan={TEMP_GROUP_1.length}>Temperature Deg. Cent.<br /><span className="pa-th-hi">तापमान (°C)</span></th>
-            <th className="pa-th-group" colSpan={TEMP_GROUP_2.length}>Temperature Deg. Cent.<br /><span className="pa-th-hi">तापमान (°C)</span></th>
-            {OTHER_COLUMNS.map(c => (
-              <th key={c.key} rowSpan={2}>{c.label}{c.hi ? <><br /><span className="pa-th-hi">{c.hi}</span></> : null}</th>
-            ))}
-          </tr>
-          <tr className="pa-head-r2">
-            {TEMP_COLUMNS.map(c => (
-              <th key={c.key}>{c.label}{c.hi ? <><br /><span className="pa-th-hi">{c.hi}</span></> : null}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {presentHours.map(h => {
-            const v = group.hours[h] || {}
-            return (
-              <tr key={h}>
-                <td className="pa-td-time">{h}</td>
-                {TEMP_COLUMNS.map(c => (
-                  <td key={c.key}>{cellVal(v[c.key])}</td>
-                ))}
-                {OTHER_COLUMNS.map((c, ci) => {
-                  if (c.key === 'maintenance') return <td key={c.key}>{renderMaintenanceCell(v.maintenance)}</td>
-                  if (c.key === 'bags_per_hr') return (
-                    <td key={c.key}>
-                      {cellVal(v[c.key])}
-                      <DryerFieldHistory row={v} field={c.key} />
-                    </td>
-                  )
-                  if (c.key === 'kg_per_hr') return (
-                    <td key={c.key}>
-                      {cellVal(v[c.key])}
-                      <DryerFieldHistory row={v} field={c.key} />
-                    </td>
-                  )
-                  return (
-                    <td key={c.key}>
-                      {cellVal(v[c.key])}
-                      {v[`${c.key}_history`] && <DryerFieldHistory row={v} field={c.key} />}
-                    </td>
-                  )
-                })}
+    <div style={{ width: '100%', overflowX: 'auto', display: 'block' }}>
+      <div className="dr-table-section" style={{ display: 'block', width: '100%' }}>
+        <div className="dr-table-scroll" style={{ width: '100%' }}>
+          <table className="dr-table">
+            <colgroup>
+              <col className="dr-col-time" />
+              <col className="dr-col-temp" /><col className="dr-col-temp" /><col className="dr-col-temp" />
+              <col className="dr-col-temp" /><col className="dr-col-temp" /><col className="dr-col-temp" />
+              <col className="dr-col-normal" /><col className="dr-col-normal" />
+              <col className="dr-col-normal" /><col className="dr-col-normal" /><col className="dr-col-normal" />
+              <col className="dr-col-text" />
+              <col className="dr-col-normal" /><col className="dr-col-normal" /><col className="dr-col-normal" />
+              <col className="dr-col-text" /><col className="dr-col-text" /><col className="dr-col-remarks" />
+              <col className="dr-col-text" />
+              <col className="dr-col-maint" />
+              <col className="dr-col-timestamp" />
+            </colgroup>
+
+            <thead>
+              <tr className="dr-thead-r1">
+                <th className="dr-th-time" rowSpan={2}>
+                  Time<br /><span className="dr-hi">समय</span>
+                </th>
+                <th className="dr-temperature-group" colSpan={3}>
+                  Temperature Deg. Cent.<br /><span className="dr-hi">तापमान (°C)</span>
+                </th>
+                <th className="dr-temperature-group" colSpan={3}>
+                  Temperature Deg. Cent.<br /><span className="dr-hi">तापमान (°C)</span>
+                </th>
+                <th rowSpan={2}>Atomizer Freq.<br /><span className="dr-hi">एटमाइज़र फ्रीक्वेंसी</span></th>
+                <th rowSpan={2}>Feed F.C.<br /><span className="dr-hi">फीड एफ.सी.</span></th>
+                <th rowSpan={2}>C.Pressure<br /><span className="dr-hi">सी. दबाव</span></th>
+                <th rowSpan={2}>Feed Pressure<br /><span className="dr-hi">फीड दबाव</span></th>
+                <th rowSpan={2}>Pt. Temp<br /><span className="dr-hi">पीटी. तापमान</span></th>
+                <th rowSpan={2}>Batch No.<br /><span className="dr-hi">बैच नं.</span></th>
+                <th rowSpan={2}>No. of Bag Per Hours(25)<br /><span className="dr-hi">बैग प्रति घंटा (25)</span></th>
+                <th rowSpan={2}>Bag Size By Wt.(25)<br /><span className="dr-hi">बैग का वजन (25)</span></th>
+                <th rowSpan={2}>No. of Bag Per Hours(50/1000)<br /><span className="dr-hi">बैग प्रति घंटा (50/1000)</span></th>
+                <th rowSpan={2}>Bag Size By Wt(50/1000)<br /><span className="dr-hi">बैग का वजन (50/1000)</span></th>
+                <th rowSpan={2}>Kg./Hour Production<br /><span className="dr-hi">किग्रा/घंटा</span></th>
+                <th rowSpan={2}>Colour/Normal/OMRI<br /><span className="dr-hi">रंग/सामान्य</span></th>
+                <th rowSpan={2}>I.D. Frequency<br /><span className="dr-hi">आईडी फ्रीक्वेंसी</span></th>
+                <th rowSpan={2}>Remarks<br /><span className="dr-hi">टिप्पणी</span></th>
+                <th rowSpan={2}>Operator Name<br /><span className="dr-hi">ऑपरेटर का नाम</span></th>
+                <th rowSpan={2}>Maintenance<br /><span className="dr-hi">रखरखाव</span></th>
+                <th rowSpan={2}>Timestamp<br /><span className="dr-hi">समय टिकट</span></th>
               </tr>
-            )
-          })}
-          <tr className="pa-totals-row">
-            <td className="pa-td-time pa-totals-label">Totals</td>
-            {TEMP_COLUMNS.map(c => <td key={c.key} />)}
-            {OTHER_COLUMNS.map((c, ci) => {
-              if (c.key === 'bags_per_hr') return <td key={c.key}><Bags25TotalCell totals={bagTotals} /></td>
-              if (c.key === 'bags_per_hr_50') return <td key={c.key}><Bags5010TotalCell totals={bagTotals} /></td>
-              if (c.key === 'kg_per_hr') return <td key={c.key}><KgTotalCell total={kgTotal} /></td>
-              if (ci === 0) return <td key={c.key}><TotalsLeadCell /></td>
-              return <td key={c.key} />
-            })}
-          </tr>
-        </tbody>
-      </table>
+              <tr className="dr-thead-r2">
+                <th className="dr-temp-subheader">Inlet<br /><span className="dr-hi">इनलेट</span></th>
+                <th className="dr-temp-subheader">Outlet<br /><span className="dr-hi">आउटलेट</span></th>
+                <th className="dr-temp-subheader">Actual<br /><span className="dr-hi">वास्तविक</span></th>
+                <th className="dr-temp-subheader">IFBD</th>
+                <th className="dr-temp-subheader">FBD</th>
+                <th className="dr-temp-subheader">Chamber<br /><span className="dr-hi">चैम्बर</span></th>
+              </tr>
+            </thead>
+
+            <tbody>
+              {TIME_SLOTS.map((slot, i) => {
+                const row = log_rows[i] || {}
+                const hasSaved = !!row.saved || !!row.timestamp
+                
+                const trail = (() => {
+                  if (Array.isArray(row.__events) && row.__events.length > 0) {
+                    return row.__events.map((e, idx) => {
+                      const label = idx === 0 ? 'Original' : 'Edited'
+                      const ts = e && e.ts ? new Date(e.ts).toLocaleTimeString('en-IN', {
+                        hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true,
+                        timeZone: 'Asia/Kolkata',
+                      }) : ''
+                      return ts ? `${label}: ${ts}` : label
+                    }).join('\n')
+                  }
+                  return row.timestamp || ''
+                })()
+
+                return (
+                  <tr key={slot}
+                    className={`${i % 2 !== 0 ? 'dr-tr-alt' : ''} ${hasSaved ? 'dr-row-saved' : ''}`}>
+
+                    <td className="dr-td-time">{slot}</td>
+
+                    {/* Temperature cols */}
+                    <ReadonlyCell row={row} field="temp_inlet" value={row.temp_inlet}    isTemp />
+                    <ReadonlyCell row={row} field="temp_outlet" value={row.temp_outlet}   isTemp />
+                    <ReadonlyCell row={row} field="temp_actual" value={row.temp_actual}   isTemp />
+                    <ReadonlyCell row={row} field="temp_fbd1" value={row.temp_fbd1}     isTemp />
+                    <ReadonlyCell row={row} field="temp_fbd2" value={row.temp_fbd2}     isTemp />
+                    <ReadonlyCell row={row} field="temp_chamber" value={row.temp_chamber}  isTemp />
+
+                    {/* Other numeric */}
+                    <ReadonlyCell row={row} field="atomizer_freq" value={row.atomizer_freq} />
+                    <ReadonlyCell row={row} field="feed_fc" value={row.feed_fc} />
+                    <ReadonlyCell row={row} field="c_pressure" value={row.c_pressure} />
+                    <ReadonlyCell row={row} field="pressure" value={row.pressure} />
+                    <ReadonlyCell row={row} field="pt_temp" value={row.pt_temp} />
+
+                    {/* Text */}
+                    <ReadonlyCell row={row} field="batch_no" value={row.batch_no} />
+                    <ReadonlyCell row={row} field="bags_per_hr" value={row.bags_per_hr} />
+                    <ReadonlyCell row={row} field="bag_size_wt" value={row.bag_size_wt} />
+                    <ReadonlyCell row={row} field="bags_per_hr_50" value={row.bags_per_hr_50} />
+                    <ReadonlyCell row={row} field="bag_size_wt_50" value={row.bag_size_wt_50} />
+                    <ReadonlyCell row={row} field="kg_per_hr" value={row.kg_per_hr} />
+                    <ReadonlyCell row={row} field="colour" value={row.colour} />
+                    <ReadonlyCell row={row} field="id_frequency" value={row.id_frequency} />
+                    <ReadonlyCell row={row} field="remarks" value={row.remarks} />
+
+                    {/* Operator name */}
+                    <td className="dr-td-operator">
+                      {row.operator_name
+                        ? <span className="dr-operator-badge">{row.operator_name}</span>
+                        : <span className="dr-ts-empty">—</span>}
+                    </td>
+
+                    {/* Maintenance */}
+                    <td className="dr-td-maint">
+                      {MAINTENANCE_OPTIONS.map(opt => {
+                        const iso = (row.maintenance || {})[opt.key] || ''
+                        if (!iso) return null
+                        const d = new Date(iso)
+                        const label = isNaN(d.getTime()) ? '' : d.toLocaleTimeString('en-IN', {
+                          hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true,
+                          timeZone: 'Asia/Kolkata',
+                        })
+                        return (
+                          <div key={opt.key} className="dr-maint-opt">
+                            <span className="drec-maint-check">✓</span>
+                            <span className="dr-maint-label">{opt.label}</span>
+                            {label && <span className="dr-maint-time">{label}</span>}
+                          </div>
+                        )
+                      })}
+                      {!MAINTENANCE_OPTIONS.some(opt => !!(row.maintenance || {})[opt.key]) && (
+                        <span className="dr-ts-empty">—</span>
+                      )}
+                      <DryerFieldHistory row={row} field="maintenance" />
+                    </td>
+
+                    {/* Timestamp */}
+                    <td className="dr-td-ts">
+                      {row.timestamp && typeof row.timestamp === 'string' && row.timestamp.trim()
+                        ? <span className="dr-ts-badge" style={{ whiteSpace: 'pre-line' }}>{row.timestamp}</span>
+                        : trail && typeof trail === 'string' && trail.trim()
+                        ? <span className="dr-ts-badge" style={{ whiteSpace: 'pre-line' }}>{trail}</span>
+                        : <span className="dr-ts-empty">—</span>}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+
+            {/* Totals row */}
+            <tfoot>
+              <tr className="dr-kg-total-row">
+                <TotalsLeadCell colSpan={13} />
+                <Bags25TotalCell totals={totals} />
+                <Bags5010TotalCell totals={totals} />
+                <KgTotalCell value={totals.kg} />
+                <td colSpan={6} />
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </div>
     </div>
   )
 }
 
 function DryerGroupCard({ g }) {
   const [open, setOpen] = useState(false)
-  const submittedAt = g.lastSavedAt ? new Date(g.lastSavedAt) : null
+  const mergedGroup = useDryerGroupWithHistory(g)
+  const submittedAt = g.last_saved_at ? new Date(g.last_saved_at) : null
   const remainingMs = submittedAt ? EXPIRY_MS - (Date.now() - submittedAt.getTime()) : 0
+  
+  const isInProgress = g.status === 'in_progress'
+  const statusColor = isInProgress ? '#ff9800' : '#4caf50'
+  const statusLabel = isInProgress ? '🔄 In Progress' : '✅ Saved'
+  
   return (
-    <div className={`pa-group pa-group-${g.dryerType}`}>
+    <div className={`pa-group pa-group-${g.dryer_type}`}>
       <div className="pa-group-header" style={{ cursor: 'pointer' }} onClick={() => setOpen(o => !o)}>
         <span className="pa-group-title">
           <span className="pa-group-icon" aria-hidden="true">🌡️</span>
           {groupHeader(g)}
         </span>
-        <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <span style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <span style={{ fontSize: '12px', fontWeight: 600, color: statusColor }}>
+            {statusLabel}
+          </span>
           <span className="pa-24h-pill">🕐 Showing lasts upto 36 hours only</span>
-          <span style={{ fontSize: '0.85rem', color: '#555' }}>{open ? '▼' : '▶'}</span>
+          <span style={{ fontSize: '0.85rem', color: '#fff' }}>{open ? '▼' : '▶'}</span>
         </span>
       </div>
       {open && (
@@ -239,13 +450,15 @@ function DryerGroupCard({ g }) {
           <div className="pa-group-meta">
             <span className="pa-meta-item"><span className="pa-meta-k">Batch No.</span><span className="pa-meta-v">{cellVal(g.batchNo)}</span></span>
             <span className="pa-meta-item"><span className="pa-meta-k">Shift</span><span className="pa-meta-v">{cellVal(g.shift)}</span></span>
-            <span className="pa-meta-item"><span className="pa-meta-k">Submitted</span><span className="pa-meta-v">{submittedAt ? stamp12hr(submittedAt) : '—'}</span></span>
-            <span className="pa-meta-item">
-              <span className="pa-meta-k">Remaining</span>
-              <span className={`pa-meta-v pa-meta-remaining${remainingMs < 60 * 60 * 1000 ? ' pa-meta-remaining-low' : ''}`}>{formatRemaining(remainingMs)}</span>
-            </span>
+            <span className="pa-meta-item"><span className="pa-meta-k">{isInProgress ? 'Last Update' : 'Submitted'}</span><span className="pa-meta-v">{submittedAt ? stamp12hr(submittedAt) : '—'}</span></span>
+            {!isInProgress && (
+              <span className="pa-meta-item">
+                <span className="pa-meta-k">Remaining</span>
+                <span className={`pa-meta-v pa-meta-remaining${remainingMs < 60 * 60 * 1000 ? ' pa-meta-remaining-low' : ''}`}>{formatRemaining(remainingMs)}</span>
+              </span>
+            )}
           </div>
-          <ActivityTable group={g} />
+          <ActivityTable group={mergedGroup} />
         </>
       )}
     </div>
@@ -265,82 +478,9 @@ function BlockTitle({ open, onClick, children }) {
   )
 }
 
-// ─── QC Activity card ─────────────────────────────────────────────────────────
-// Renders one qc_activity_live row. Full QcRecordView for both saved and
-// unsaved — the values blob is updated in real time as the operator types.
-function QcActivityCard({ row }) {
-  const [open, setOpen] = useState(false)
-  const v        = row.values || {}
-  const isSaved  = !!row.saved
-  const updatedAt = row.updated_at ? new Date(row.updated_at) : null
-  const savedAt   = row.saved_at   ? new Date(row.saved_at)   : null
-
-  const expiresAt = isSaved
-    ? (savedAt ? savedAt.getTime() + EXPIRY_MS : 0)
-    : (updatedAt ? updatedAt.getTime() + UNSAVED_MS : 0)
-  const remainingMs = expiresAt - Date.now()
-
-  const tabLabel = QC_TAB_LABEL[row.tab] || row.tab
-  const header = [
-    `Quality Control — ${tabLabel}`,
-    v.batch_no  ? `Batch ${v.batch_no}` : null,
-    v.date      ? formatDate(v.date)    : null,
-    row.tab === 'fg' && v.dryer ? `Dryer ${v.dryer}` : null,
-    row.tab === 'fg' ? gradeLabel(v.grade || row.grade) : null,
-  ].filter(Boolean).join(' — ')
-
-  return (
-    <div className="pa-group pa-group-qc">
-      <div className="pa-group-header" style={{ cursor: 'pointer' }} onClick={() => setOpen(o => !o)}>
-        <span className="pa-group-title">
-          <span className="pa-group-icon" aria-hidden="true">🧪</span>
-          {header}
-        </span>
-        <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <span className="pa-24h-pill">
-            {isSaved ? '✅ Saved — shows for 36 hours' : '✏️ Being entered — live, not saved yet'}
-          </span>
-          <span style={{ fontSize: '0.85rem', color: '#555' }}>{open ? '▼' : '▶'}</span>
-        </span>
-      </div>
-
-      {open && (
-        <>
-          <div className="pa-group-meta">
-            <span className="pa-meta-item">
-              <span className="pa-meta-k">Status</span>
-              <span className="pa-meta-v">{isSaved ? 'Saved' : 'Live (not saved)'}</span>
-            </span>
-            <span className="pa-meta-item">
-              <span className="pa-meta-k">{isSaved ? 'Saved at' : 'Last update'}</span>
-              <span className="pa-meta-v">
-                {isSaved ? (savedAt ? stamp12hr(savedAt) : '—') : (updatedAt ? stamp12hr(updatedAt) : '—')}
-              </span>
-            </span>
-            <span className="pa-meta-item">
-              <span className="pa-meta-k">Remaining</span>
-              <span className={`pa-meta-v pa-meta-remaining${remainingMs < 60 * 60 * 1000 ? ' pa-meta-remaining-low' : ''}`}>
-                {formatRemaining(remainingMs)}
-              </span>
-            </span>
-          </div>
-          <QcRecordView record={{
-            id:         row.id,
-            tab:        row.tab,
-            tested_by:  v.tested_by || null,
-            values:     v,
-            created_at: row.saved_at || row.updated_at,
-          }} />
-        </>
-      )}
-    </div>
-  )
-}
-
 // ─── Main component ───────────────────────────────────────────────────────────
 export default function ProductionActivity() {
   const [rows,    setRows]    = useState([])
-  const [qcRows,  setQcRows]  = useState([])
   const [loading, setLoading] = useState(true)
   const [error,   setError]   = useState('')
   const [lastUpdated, setLastUpdated] = useState(null)
@@ -348,6 +488,42 @@ export default function ProductionActivity() {
   const channelRef = useRef(null)
   const [open, setOpen] = useState({ dryer: false, qc: false, bo: false, so: false })
   const toggle = key => setOpen(o => ({ ...o, [key]: !o[key] }))
+  const [qcRows, setQcRows] = useState([])
+  const [openRowId, setOpenRowId] = useState(null)
+  const qcLiveRowRef = useRef(null)  // realtime channel for the expanded row
+  const [dryerTableRows, setDryerTableRows] = useState([])  // Saved dryer records for table view
+  const [modalDryerId, setModalDryerId] = useState(null)  // Which dryer record to show in modal (not inline)
+  const dryerLiveRowRef = useRef(null)  // realtime channel for expanded dryer row
+
+  // When a row is expanded, subscribe to live changes for that specific row
+  // so the accordion updates in real time as the operator types.
+  // When closed or switched, unsubscribe the previous channel.
+  useEffect(() => {
+    if (qcLiveRowRef.current) {
+      supabase.removeChannel(qcLiveRowRef.current)
+      qcLiveRowRef.current = null
+    }
+    if (!openRowId || !supabaseReady || !supabase) return
+    const ch = supabase
+      .channel(`qc_live_row_${openRowId}`)
+      .on('postgres_changes', {
+        event: '*', schema: 'public', table: 'qc_activity_live',
+        filter: `id=eq.${openRowId}`,
+      }, payload => {
+        if (payload.eventType === 'DELETE') return
+        const updated = payload.new
+        if (!updated) return
+        setQcRows(prev => prev.map(r => r.id === openRowId ? { ...r, ...updated } : r))
+      })
+      .subscribe()
+    qcLiveRowRef.current = ch
+    return () => {
+      if (qcLiveRowRef.current) {
+        supabase.removeChannel(qcLiveRowRef.current)
+        qcLiveRowRef.current = null
+      }
+    }
+  }, [openRowId])
 
   const fetchRows = useCallback(async () => {
     if (!supabaseReady || !supabase) {
@@ -356,70 +532,199 @@ export default function ProductionActivity() {
       return
     }
     const cutoff    = new Date(Date.now() - EXPIRY_MS).toISOString()
-    const cutoffQc  = new Date(Date.now() - UNSAVED_MS).toISOString()
 
-    // For QC: fetch last 3 calendar days by the `date` field so clock-skew
-    // between browser and Supabase never hides today's saved batches.
-    // Also fetch any unsaved (live) rows updated in the last 12 h by timestamp.
-    const qcDateCutoff = (() => {
-      const d = new Date()
-      d.setDate(d.getDate() - 2)
-      return d.toISOString().slice(0, 10)   // yyyy-mm-dd, 2 days ago
-    })()
+    // ── Dryer Table fetch (Saved records + recent live records) ────────────────────
+    try {
+      const now = Date.now()
+      const dryerMap = new Map()
+      
+      // Fetch saved records from dryer_logs (no limit, we'll filter in code)
+      const dryerSavedRes = await supabase
+        .from('dryer_logs')
+        .select('id, dryer_type, date, operator, log_rows, created_at')
+        .order('created_at', { ascending: false })
 
-    const [dryerRes, qcRes] = await Promise.all([
-      supabase
+      if (dryerSavedRes.data && Array.isArray(dryerSavedRes.data)) {
+        dryerSavedRes.data.forEach(r => {
+          if (!r || !r.dryer_type || !r.date) return
+          const refTime = r.created_at ? new Date(r.created_at).getTime() : null
+          // Keep all records (don't filter by 36h strictly - let display handle it)
+          const key = `${r.dryer_type}|${r.date}`
+          if (!dryerMap.has(key)) {
+            dryerMap.set(key, {
+              id: r.id || `dryer_${r.dryer_type}_${r.date}`,
+              dryer_type: r.dryer_type,
+              log_date: r.date,
+              operator_name: r.operator || '',
+              last_saved_at: r.created_at,
+              log_rows: Array.isArray(r.log_rows) ? r.log_rows : [],
+              saved: true,
+            })
+          }
+        })
+      }
+      
+      // Also fetch recent live entries from dryer_hourly_draft and GROUP them by dryer+date
+      const dryerLiveRes = await supabase
         .from('dryer_hourly_draft')
         .select('dryer_type, log_date, hour, shift, values, operator, last_saved_at')
-        .gt('last_saved_at', cutoff)
-        .order('log_date', { ascending: false }),
-      supabase
-        .from('qc_activity_live')
-        .select('id, uid, tab, batch_no, date, dryer, grade, values, saved, saved_at, updated_at')
-        .or(`date.gte.${qcDateCutoff},updated_at.gt.${cutoffQc}`)
-        .order('updated_at', { ascending: false }),
-    ])
+        .order('log_date', { ascending: false })
+        .order('hour', { ascending: true })
 
-    if (dryerRes.error) {
-      setError(dryerRes.error.message)
-    } else {
-      setError('')
-      setRows(dryerRes.data || [])
-    }
-
-    if (!qcRes.error) {
-      // For saved rows: keep them as long as saved_at is within 36h OR date is
-      // within last 2 days (handles clock-skew between browser and server).
-      // For unsaved rows: keep only if updated within 12h by browser clock.
-      const now = Date.now()
-      const active = (qcRes.data || []).filter(r => {
-        if (r.saved) {
-          // Accept if date is recent (clock-skew safe) OR saved_at is within 36h
-          const dateOk = r.date && r.date >= qcDateCutoff
-          const timeOk = r.saved_at
-            ? now - new Date(r.saved_at).getTime() < EXPIRY_MS
-            : r.updated_at ? now - new Date(r.updated_at).getTime() < EXPIRY_MS : false
-          return dateOk || timeOk
-        } else {
-          return now - new Date(r.updated_at).getTime() < UNSAVED_MS
+      if (dryerLiveRes.data && Array.isArray(dryerLiveRes.data)) {
+        // Group live entries by dryer+date
+        const liveByDryer = new Map()
+        dryerLiveRes.data.forEach(r => {
+          if (!r || !r.dryer_type || !r.log_date) return
+          if (!r.last_saved_at) return
+          
+          const key = `${r.dryer_type}|${r.log_date}`
+          
+          if (!liveByDryer.has(key)) {
+            liveByDryer.set(key, {
+              dryer_type: r.dryer_type,
+              log_date: r.log_date,
+              operator: r.operator,
+              last_saved_at: r.last_saved_at,
+              log_rows: [],
+            })
+          }
+          
+          const entry = liveByDryer.get(key)
+          // Add this hour's data to log_rows, preserving FULL values object
+          // (which includes __hist, __ts, __events for edit history display)
+          if (r.values) {
+            entry.log_rows.push({
+              hour: r.hour,
+              shift: r.shift,
+              ...r.values,  // spreads flat fields + __hist + __ts + __events
+              last_saved_at: r.last_saved_at,  // per-hour save time
+              timestamp: r.values.timestamp || ''  // display timestamp from values
+            })
+          }
+          
+          // Update last_saved_at to most recent
+          if (new Date(r.last_saved_at) > new Date(entry.last_saved_at)) {
+            entry.last_saved_at = r.last_saved_at
+          }
+        })
+        
+        // Add live entries only if no saved record exists for that dryer+date
+        liveByDryer.forEach((r, key) => {
+          if (!dryerMap.has(key)) {
+            dryerMap.set(key, {
+              id: `draft_${r.dryer_type}_${r.log_date}`,
+              dryer_type: r.dryer_type,
+              log_date: r.log_date,
+              operator_name: r.operator || '',
+              last_saved_at: r.last_saved_at,
+              log_rows: r.log_rows,
+              saved: false,
+              status: 'in_progress',
+              __sortKey: 0,  // In progress first
+            })
+          }
+        })
+      }
+      
+      // Update saved records to add status and sort key
+      dryerSavedRes.data?.forEach(r => {
+        const key = `${r.dryer_type}|${r.date}`
+        const existing = dryerMap.get(key)
+        if (existing) {
+          existing.status = 'saved'
+          existing.__sortKey = 1  // Saved after in progress
         }
       })
-
-      // Deduplication: per (tab, batch_no, date, dryer) keep ONE row.
-      // Priority: saved=true beats saved=false; among equals keep newest updated_at.
-      const dedupMap = new Map()
-      active.forEach(r => {
-        const key = `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}|${String(r.dryer||'').trim()}`
-        const existing = dedupMap.get(key)
-        if (!existing) { dedupMap.set(key, r); return }
-        // saved beats unsaved
-        if (r.saved && !existing.saved) { dedupMap.set(key, r); return }
-        if (!r.saved && existing.saved) return
-        // both same saved state: keep newer updated_at
-        if (new Date(r.updated_at) > new Date(existing.updated_at)) dedupMap.set(key, r)
+      
+      // Sort: in-progress first, then by most recent
+      const sortedDryer = Array.from(dryerMap.values()).sort((a, b) => {
+        if (a.__sortKey !== b.__sortKey) return a.__sortKey - b.__sortKey
+        const ta = a.last_saved_at ? new Date(a.last_saved_at).getTime() : 0
+        const tb = b.last_saved_at ? new Date(b.last_saved_at).getTime() : 0
+        return tb - ta  // most recent first
       })
+      
+      setDryerTableRows(sortedDryer)
+    } catch (err) {
+      console.error('Dryer fetch error:', err)
+      setDryerTableRows([])
+    }
 
-      setQcRows(Array.from(dedupMap.values()))
+    // ── QC Activity fetch ──────────────────────────────────────────────────
+    // Fetch last 36h of QC data from TWO sources:
+    // 1. qc_activity_live — unsaved drafts (what operators are currently filling)
+    // 2. quality_control_records — saved records (what was completed)
+    // Then merge and deduplicate by (tab, batch_no, date, dryer).
+    try {
+      const cutoffQc  = new Date(Date.now() - EXPIRY_MS).toISOString()
+      const qcDateCutoff = (() => {
+        const d = new Date(); d.setDate(d.getDate() - 2)
+        return d.toISOString().slice(0, 10)
+      })()
+
+      // Fetch unsaved live drafts
+      const qcLiveRes = await supabase
+        .from('qc_activity_live')
+        .select('id, uid, tab, batch_no, date, dryer, grade, values, saved, saved_at, updated_at')
+        .or(`date.gte.${qcDateCutoff},updated_at.gte.${cutoffQc}`)
+        .order('updated_at', { ascending: false })
+
+      // Fetch recently saved records (last 36h)
+      const qcSavedRes = await supabase
+        .from('quality_control_records')
+        .select('id, created_at, tab, date, tested_by, values')
+        .gte('created_at', cutoffQc)
+        .order('created_at', { ascending: false })
+
+      if (!qcLiveRes.error || !qcSavedRes.error) {
+        const now = Date.now()
+        
+        // Convert live rows to standard format
+        const liveRows = (qcLiveRes.data || []).filter(r => {
+          const refTime = r.saved ? (r.saved_at || r.updated_at) : r.updated_at
+          if (!refTime) return false
+          return now - new Date(refTime).getTime() < EXPIRY_MS
+        })
+
+        // Convert saved rows to standard format (map quality_control_records to qc_activity_live shape)
+        const savedRows = (qcSavedRes.data || []).filter(r => {
+          if (!r.created_at) return false
+          return now - new Date(r.created_at).getTime() < EXPIRY_MS
+        }).map(r => {
+          const values = r.values || {}
+          return {
+            id: r.id,
+            uid: null,  // saved records don't track operator uid
+            tab: r.tab,
+            batch_no: values.batch_no || '',
+            date: r.date,
+            dryer: values.dryer || '',
+            grade: values.grade || '',
+            values: { ...values, tested_by: r.tested_by || values.tested_by || '' },  // include tested_by in values
+            saved: true,
+            saved_at: r.created_at,
+            updated_at: r.created_at,
+          }
+        })
+
+        // Merge and deduplicate: per (tab, batch_no, date, dryer) keep ONE row.
+        // saved=true beats saved=false; among equals keep newest updated_at.
+        const dedupMap = new Map()
+        const allRows = [...liveRows, ...savedRows]
+        allRows.forEach(r => {
+          const key = `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}|${String(r.dryer||'').trim()}`
+          const ex = dedupMap.get(key)
+          if (!ex) { dedupMap.set(key, r); return }
+          if (r.saved && !ex.saved) { dedupMap.set(key, r); return }
+          if (!r.saved && ex.saved) return
+          if (new Date(r.updated_at) > new Date(ex.updated_at)) dedupMap.set(key, r)
+        })
+        setQcRows(Array.from(dedupMap.values()))
+      }
+    } catch (err) {
+      console.error('QC fetch error:', err)
+      setQcRows([])
     }
 
     setLastUpdated(new Date())
@@ -433,7 +738,9 @@ export default function ProductionActivity() {
     const channel = supabase
       .channel('production_activity')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'dryer_hourly_draft' }, () => fetchRows())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'dryer_logs' }, () => fetchRows())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'qc_activity_live'   }, () => fetchRows())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'quality_control_records' }, () => fetchRows())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'operator_shared_draft'       }, () => fetchRows())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'slurry_operator_job_cards'   }, () => fetchRows())
       .on('postgres_changes', { event: '*', schema: 'public', table: 'slurry_operator_motor_amp'   }, () => fetchRows())
@@ -448,8 +755,17 @@ export default function ProductionActivity() {
     }
   }, [fetchRows])
 
-  const groups   = groupRows(rows)
-  // Sort QC rows: unsaved (being entered) first, then saved; within each group newest first
+  const TAB_LABEL = { rm: 'Raw Material', ip: 'In-Process', fg: 'Finished Goods' }
+  const GRADE_LABELS = {
+    export: 'UPL Export', omri: 'UPL OMRI', colour: 'Colour', normal: 'Normal',
+    sumitomo: 'SUMITOMO', hemani_v: 'HEMANI V', lohiya: 'LOHIYA', adama: 'ADAMA',
+    biostadt: 'BIOSTADT', sanaca: 'Sanaca Dubai', villacrop: 'Villa Crop',
+    yellowstone: 'CropSure', pratasha: 'Pratasha', haychem: 'Haychem',
+    farmalinx: 'Farmalinx', mcdonald: 'McDonald', iffco: 'IFFCO',
+  }
+  const gradeLabel = g => GRADE_LABELS[g] || (g || 'Normal')
+
+  // Sort: unsaved (live) first, then saved; within each group newest updated_at first
   const qcSorted = [...qcRows].sort((a, b) => {
     if (a.saved !== b.saved) return a.saved ? 1 : -1
     return new Date(b.updated_at) - new Date(a.updated_at)
@@ -488,23 +804,151 @@ export default function ProductionActivity() {
       {/* ── Block 1: Dryer ── */}
       <section className="pa-block pa-block-dryer">
         <BlockTitle open={open.dryer} onClick={() => toggle('dryer')}>Dryer Operator Record</BlockTitle>
-        {open.dryer && !loading && !error && groups.length === 0 && (
+        {open.dryer && !loading && !error && dryerTableRows.length === 0 && (
           <div className="pa-status">No active Dryer Operator entries in the last 36 hours.</div>
         )}
-        {open.dryer && groups.map(g => (
-          <DryerGroupCard key={`${g.dryerType}|${g.date}`} g={g} />
-        ))}
+        {open.dryer && dryerTableRows.length > 0 && (
+          <div style={{ overflowX: 'auto', marginTop: 8 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+              <thead>
+                <tr style={{ background: '#f5f0e8', textAlign: 'left' }}>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Dryer Name</th>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Date</th>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Operator</th>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Last Update</th>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Expires In</th>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dryerTableRows.filter(r => {
+                  // Apply 36h filter here
+                  const refTime = r.last_saved_at ? new Date(r.last_saved_at).getTime() : null
+                  if (!refTime) return true
+                  return Date.now() - refTime < EXPIRY_MS
+                }).map(r => {
+                  const updatedAt = r.last_saved_at ? new Date(r.last_saved_at) : null
+                  const expiresAt = updatedAt ? updatedAt.getTime() + EXPIRY_MS : null
+                  const remainingMs = expiresAt ? expiresAt - Date.now() : null
+                  const dryerLabel = DRYER_LABEL[r.dryer_type] || r.dryer_type
+                  const isSaved = r.saved
+                  return (
+                    <tr
+                      key={r.id}
+                      style={{ borderBottom: '1px solid #ede5d0', background: isSaved ? '#fff' : '#fffbf2', cursor: 'pointer' }}
+                      onClick={() => setModalDryerId(r.id)}
+                    >
+                      <td style={{ padding: '7px 10px' }}>
+                        <span style={{ fontWeight: 600, color: '#7a4e1e' }}>{dryerLabel}</span>
+                      </td>
+                      <td style={{ padding: '7px 10px' }}>{r.log_date ? formatDate(r.log_date) : '—'}</td>
+                      <td style={{ padding: '7px 10px' }}>{r.operator_name || '—'}</td>
+                      <td style={{ padding: '7px 10px', whiteSpace: 'nowrap' }}>{updatedAt ? stamp12hr(updatedAt) : '—'}</td>
+                      <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? '#c0392b' : '#555', fontWeight: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? 600 : 400 }}>
+                        {remainingMs !== null ? formatRemaining(remainingMs) : '—'}
+                      </td>
+                      <td style={{ padding: '7px 10px' }}>
+                        {isSaved
+                          ? <span style={{ color: '#2a7a2a', fontWeight: 600 }}>✅ Saved</span>
+                          : <span style={{ color: '#b85c00', fontWeight: 600 }}>✏️ In Progress</span>}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* ── Block 2: Quality Control ── */}
       <section className="pa-block pa-block-qc">
         <BlockTitle open={open.qc} onClick={() => toggle('qc')}>Quality Control Record</BlockTitle>
-        {open.qc && !loading && !error && qcSorted.length === 0 && (
+        {open.qc && !loading && qcSorted.length === 0 && (
           <div className="pa-status">No active Quality Control entries in the last 36 hours.</div>
         )}
-        {open.qc && qcSorted.map(r => (
-          <QcActivityCard key={r.id} row={r} />
-        ))}
+        {open.qc && qcSorted.length > 0 && (
+          <div style={{ overflowX: 'auto', marginTop: 8 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+              <thead>
+                <tr style={{ background: '#f5f0e8', textAlign: 'left' }}>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Tab</th>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Batch No.</th>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Date</th>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Grade / Material</th>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Tested By</th>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Last Update</th>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Expires In</th>
+                  <th style={{ padding: '8px 10px', borderBottom: '2px solid #d4b483' }}>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {qcSorted.map(r => {
+                  const v = r.values || {}
+                  const updatedAt = r.updated_at ? new Date(r.updated_at) : null
+                  const savedAt   = r.saved_at   ? new Date(r.saved_at)   : null
+                  const displayTime = r.saved ? savedAt : updatedAt
+                  const isSaved = !!r.saved
+                  const refTime = r.saved ? (savedAt || updatedAt) : updatedAt
+                  const expiresAt = refTime ? refTime.getTime() + EXPIRY_MS : null
+                  const remainingMs = expiresAt ? expiresAt - Date.now() : null
+                  const gradeOrMaterial = r.tab === 'fg'
+                    ? gradeLabel(v.grade || r.grade)
+                    : r.tab === 'rm'
+                    ? (v.material || v.selected || '—')
+                    : '—'
+                  const isOpen = openRowId === r.id
+                  return (
+                    <>
+                      <tr
+                        key={r.id}
+                        style={{ borderBottom: isOpen ? 'none' : '1px solid #ede5d0', background: isSaved ? '#fff' : '#fffbf2', cursor: 'pointer' }}
+                        onClick={() => setOpenRowId(isOpen ? null : r.id)}
+                      >
+                        <td style={{ padding: '7px 10px' }}>
+                          <span style={{ fontWeight: 600, color: '#7a4e1e' }}>{TAB_LABEL[r.tab] || r.tab}</span>
+                        </td>
+                        <td style={{ padding: '7px 10px' }}>{r.batch_no || v.batch_no || '—'}</td>
+                        <td style={{ padding: '7px 10px' }}>{v.date ? formatDate(v.date) : (r.date ? formatDate(r.date) : '—')}</td>
+                        <td style={{ padding: '7px 10px' }}>{gradeOrMaterial}</td>
+                        <td style={{ padding: '7px 10px' }}>{v.tested_by || '—'}</td>
+                        <td style={{ padding: '7px 10px', whiteSpace: 'nowrap' }}>{displayTime ? stamp12hr(displayTime) : '—'}</td>
+                        <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? '#c0392b' : '#555', fontWeight: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? 600 : 400 }}>
+                          {remainingMs !== null ? formatRemaining(remainingMs) : '—'}
+                        </td>
+                        <td style={{ padding: '7px 10px' }}>
+                          {isSaved
+                            ? <span style={{ color: '#2a7a2a', fontWeight: 600 }}>✅ Saved</span>
+                            : <span style={{ color: '#b85c00', fontWeight: 600 }}>✏️ In Progress</span>}
+                          <span style={{ marginLeft: 8, color: '#999', fontSize: 11 }}>{isOpen ? '▲' : '▼'}</span>
+                        </td>
+                      </tr>
+                      {isOpen && (
+                        <tr key={`${r.id}_detail`} style={{ borderBottom: '2px solid #d4b483' }}>
+                          <td colSpan={8} style={{ padding: '0 0 12px 0', background: '#fdf8f0' }}>
+                            <div style={{ padding: '12px 16px', borderTop: '1px solid #ede5d0' }}>
+                              <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>
+                                {isSaved ? '✅ Saved record' : '✏️ Live — updates as operator types'}
+                                {' · Last update: '}{displayTime ? stamp12hr(displayTime) : '—'}
+                              </div>
+                              <QcRecordView record={{
+                                id:         r.id,
+                                tab:        r.tab,
+                                tested_by:  v.tested_by || null,
+                                values:     v,
+                                created_at: r.saved_at || r.updated_at,
+                              }} />
+                            </div>
+                          </td>
+                        </tr>
+                      )}
+                    </>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       {/* ── Block 3: Batch Operator ── */}
@@ -518,6 +962,126 @@ export default function ProductionActivity() {
         <BlockTitle open={open.so} onClick={() => toggle('so')}>Slurry Operator Record</BlockTitle>
         {open.so && <SlurryOperatorActivity />}
       </section>
+
+      {/* ── Dryer Detail Modal ── */}
+      {modalDryerId && (() => {
+        const r = dryerTableRows.find(row => row.id === modalDryerId)
+        if (!r) return null
+        const updatedAt = r.last_saved_at ? new Date(r.last_saved_at) : null
+        const dryerLabel = DRYER_LABEL[r.dryer_type] || r.dryer_type
+        const isSaved = r.saved
+        
+        return (
+          <div style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            background: 'rgba(0, 0, 0, 0.5)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 1000,
+            padding: '20px'
+          }}>
+            <div style={{
+              background: '#fff',
+              borderRadius: '12px',
+              width: '95%',
+              maxWidth: '1400px',
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              boxShadow: '0 10px 40px rgba(0, 0, 0, 0.3)'
+            }}>
+              {/* Modal Header */}
+              <div style={{
+                padding: '16px 20px',
+                borderBottom: '1px solid #e0dbd4',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexShrink: 0
+              }}>
+                <div>
+                  <div style={{ fontSize: '16px', fontWeight: '700', color: '#2d2d2d' }}>
+                    {dryerLabel} — {formatDate(r.log_date)}
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#888', marginTop: '4px' }}>
+                    {isSaved ? '✅ Saved Record' : '✏️ Live — Still Being Filled'}
+                    {' · Last Update: '}{updatedAt ? stamp12hr(updatedAt) : '—'}
+                    {' · Operator: '}{r.operator_name || '—'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalDryerId(null)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    fontSize: '24px',
+                    cursor: 'pointer',
+                    color: '#999'
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Modal Content */}
+              <div style={{ flex: 1, overflow: 'auto', padding: '16px' }}>
+                {r.log_rows && Array.isArray(r.log_rows) && r.log_rows.length > 0 ? (
+                  <ActivityTable group={{
+                    dryerType: r.dryer_type,
+                    date: r.log_date,
+                    hours: (() => {
+                      const h = {}
+                      r.log_rows.forEach((row, idx) => {
+                        if (!row) return
+                        const hourKey = row.hour || (idx < TIME_SLOTS.length ? TIME_SLOTS[idx] : null)
+                        if (hourKey) {
+                          let formattedTs = ''
+                          if (row.last_saved_at) {
+                            try {
+                              const tsDate = new Date(row.last_saved_at)
+                              formattedTs = tsDate.toLocaleTimeString('en-IN', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit',
+                                hour12: true,
+                                timeZone: 'Asia/Kolkata'
+                              })
+                            } catch (e) {
+                              formattedTs = row.timestamp || ''
+                            }
+                          } else if (row.timestamp) {
+                            formattedTs = row.timestamp
+                          }
+                          
+                          h[hourKey] = {
+                            ...row,
+                            hour: hourKey,
+                            timestamp: formattedTs
+                          }
+                        }
+                      })
+                      return h
+                    })(),
+                    batchNo: (r.log_rows && r.log_rows[0] && r.log_rows[0].batch_no) || '',
+                    shift: (r.log_rows && r.log_rows[0] && r.log_rows[0].shift) || '',
+                    lastSavedAt: r.last_saved_at,
+                  }} />
+                ) : (
+                  <div style={{ color: '#999', fontSize: 14, padding: '32px', textAlign: 'center' }}>
+                    {isSaved ? 'No hourly data available.' : 'Data is being entered. Save the record to view the full hourly table.'}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )
+      })()}
     </div>
   )
 }

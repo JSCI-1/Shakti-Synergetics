@@ -1,0 +1,83 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {
+      "id": 1,
+      "severity": "HIGH",
+      "title": "Per-hour Save button disabled on saved breaks documented re-save / retry semantics",
+      "location": "DryerSection.jsx saveRow + Save button; design §B, §A unique-key, §Concurrency",
+      "fix": "Remove the disabled={form.rows[i].saved} guard and the early-return on saved (or gate disable on an in-flight savingRow[i] flag), and reset rows[i].saved=false when any field of a saved row is edited, so last-write-wins re-save and retry-after-failure actually work."
+    },
+    {
+      "id": 2,
+      "severity": "HIGH",
+      "title": "Cross-device load effect fights useDraft localStorage seed/auto-save and can resurrect stale local saved hours",
+      "location": "design §B cross-device load/merge; utils/useDraft.js",
+      "fix": "On form.date change, reset rows to emptyRow() before applying the remote merge so the shared draft (not stale localStorage saved:true rows from another date) is authoritative; document that merge re-persistence via useDraft is intended, and gate the merge so it does not thrash the non-clobber guarantee at mount."
+    },
+    {
+      "id": 3,
+      "severity": "MEDIUM",
+      "title": "New migration header/number must be pinned to 018 and must not be merged into 013",
+      "location": "design §Files to touch, §A",
+      "fix": "Specify header '-- MIGRATION 018 — Dryer Hourly Draft (shared 24h)', confirm 018 matches the on-disk filename, and state it is a standalone file (not appended to QC-only 013_qc_views.sql)."
+    },
+    {
+      "id": 4,
+      "severity": "MEDIUM",
+      "title": "Activity group header formatting undefined when shift/operator are null",
+      "location": "design §B payload, §C group header",
+      "fix": "Define the header to join only non-empty parts with ' — ' so null shift/operator do not render dangling separators."
+    },
+    {
+      "id": 5,
+      "severity": "MEDIUM",
+      "title": "Realtime publication DO-block not robust to a missing supabase_realtime publication",
+      "location": "design §A Realtime",
+      "fix": "Also handle undefined_object (or document that Realtime must be enabled so the publication exists); the current guard only catches duplicate_object and will abort the migration if the publication is absent."
+    },
+    {
+      "id": 6,
+      "severity": "MEDIUM",
+      "title": "Convenience view bypasses RLS (owner rights) and is latent data-exposure surface",
+      "location": "design §A Expiry / View + RLS note",
+      "fix": "Create the view with (security_invoker = true) on PG15+ so it respects caller RLS, or drop the view entirely and rely only on the in-query .gt('last_saved_at', cutoff) filter; do not ship an owner-rights view."
+    },
+    {
+      "id": 7,
+      "severity": "NIT",
+      "title": "Note Production tab visibility is gated by sections/admin",
+      "location": "design §C App.jsx wiring",
+      "fix": "Add a line noting users without the 'production' section (or admin/all) will not see the Activity tab; confirm that matches intent."
+    },
+    {
+      "id": 8,
+      "severity": "NIT",
+      "title": "Confirm hourly cells have no extra validation (numeric cells store raw strings)",
+      "location": "design §B validation of external inputs",
+      "fix": "Note renderNC/renderTC apply no constraint beyond input type; empty cells store '' per emptyRow()."
+    },
+    {
+      "id": 9,
+      "severity": "NIT",
+      "title": "Shift domain comment should be single-sourced",
+      "location": "design §A DDL comment",
+      "fix": "Keep the DDL comment ('Day'|'Night'|null) as the one source and align the Activity header example (covered by finding 4)."
+    },
+    {
+      "id": 10,
+      "severity": "NIT",
+      "title": "values.timestamp is display-only localized string; document it is never used for ordering/expiry",
+      "location": "design §A jsonb convention",
+      "fix": "State explicitly that values.timestamp (en-IN 12h) is display-only and last_saved_at is the sole expiry/ordering clock."
+    },
+    {
+      "id": 11,
+      "severity": "NIT",
+      "title": "rowErrors must not reflow the fixed-colgroup table and must not collide with form-level error",
+      "location": "design §B per-row error state",
+      "fix": "Confirmed no state collision; render the inline per-row error inside the Save <td> so it does not break the fixed column layout."
+    }
+  ],
+  "reviewDoc": "c:\\Users\\tokek\\Nashik JSCI\\shakti-synergetics\\.agents\\tasks\\hourly-draft-design-review.md"
+}

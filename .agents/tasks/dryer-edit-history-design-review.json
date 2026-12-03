@@ -1,0 +1,30 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {
+      "severity": "NIT",
+      "location": "§6 / §8 — mergeRemoteHours (DryerSection.jsx ~L457-492)",
+      "problem": "The 15s cross-device merge poll fills a slot only when the local row is empty, so a second device already showing a saved hour will not refresh its A6 row Timestamp trail or A7 per-field edit timestamps after another device edits — until reload. Requirements only mandate durability/correctness after reload, which is met, so this is non-blocking.",
+      "fix": "Add a sentence to §6/§8 stating live cross-device refresh of an already-populated row's history is out of scope (consistent with the existing additive-only merge), so the implementer does not weaken the in-progress-edit protection. Optionally allow non-editing saved rows to re-sync __hist/__events/__ts from a newer remote last_saved_at if live refresh is later wanted."
+    },
+    {
+      "severity": "NIT",
+      "location": "§8 / §9a — history coercion vs merge path",
+      "problem": "__hist/__events coercion is specified for the normalizeForm path, but mergeRemoteHours builds the merged row as {...base, ...v, ...} spreading raw remote values without routing through normalizeForm, so malformed history from the DB would reach the A6/A7 render helpers uncoerced. Low risk (DB is the authoritative well-formed writer; trigger and Apps Script are null-safe).",
+      "fix": "State that the __hist/__events coercion must be applied on BOTH the normalizeForm path AND the mergeRemoteHours merge (or that the UI render helpers guard with Array.isArray/typeof before iterating). A shared coerceHistory(values) helper called in both places is the clean fix."
+    },
+    {
+      "severity": "NIT",
+      "location": "§1.3 — legacy Timestamp-column fallback across first edit",
+      "problem": "After a pre-feature legacy row is edited once, the Timestamp column renders exclusively from __events in IST and the browser-local stamp12hr() values.timestamp string is no longer shown. This is correct/desirable but is an implicit, unspecified behavior change at first edit (displayed original time may shift by the browser/IST offset for a non-IST operator).",
+      "fix": "Add one line to §1.3: once a legacy row is edited, the Timestamp column renders exclusively from __events in IST; the pre-edit browser-local string is dropped — a no-op for IST operators (the expected case), and the displayed original becomes the canonical IST instant otherwise."
+    },
+    {
+      "severity": "NIT",
+      "location": "§6 / §12 item 2 — optional last_saved_at optimistic guard",
+      "problem": "The flat-value last-writer-wins race is honestly scoped and the last_saved_at optimistic guard is offered as opt-in, but it is left unselected, so the implementer could stall or silently choose.",
+      "fix": "Force a yes/no on the last_saved_at guard in the §12 approval item with a stated default (ship union-merge without the guard, matching migration-018 behavior). No data-model change needed either way."
+    }
+  ],
+  "reviewDoc": "c:\\Users\\tokek\\Nashik JSCI\\shakti-synergetics\\.agents\\tasks\\dryer-edit-history-design-review.md"
+}

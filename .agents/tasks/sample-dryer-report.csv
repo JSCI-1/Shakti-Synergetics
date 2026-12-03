@@ -1,0 +1,45 @@
+﻿JAISHIL SULPHUR & CHEMICAL INDUSTRIES - DRYER LOG
+
+Date,2026-11-28,,Dryer,New Dryer,,Operator,Admin (Test User),,Incharge,Yash
+
+HOURLY LOG TABLE
+Time,Inlet,Outlet,Actual,IFBD,FBD,Chamber,Atomizer Freq,Feed F.C.,C.Pressure,Feed Pressure,Pt. Temp,Batch No.,Bags/Hr (25),Bag Size Wt (25),Bags/Hr (50/1000),Bag Size Wt (50/1000),Kg/Hr,Colour,I.D. Frequency,Remarks,Operator Name,Maintenance,Timestamp
+08:00,210,95,90,60,55,80,45,30,2,3,40,Startup,104,25,,,2600,Normal,40,,Admin (Test User),,08:05:00 am
+09:00,210,95,90,60,55,80,45,30,2,3,40,Startup,104,25,,,2600,Normal,40,,Admin (Test User),,09:05:00 am
+10:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,010:05:00 am
+11:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,011:05:00 am
+12:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,012:05:00 pm
+13:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,2,50,600,Normal,40,,Admin (Test User),,01:05:00 pm
+14:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,02:05:00 pm
+15:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,03:05:00 pm
+16:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,04:05:00 pm
+17:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,05:05:00 pm
+18:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,06:05:00 pm
+19:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,07:05:00 pm
+20:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,08:05:00 pm
+21:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,09:05:00 pm
+22:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,010:05:00 pm
+23:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,011:05:00 pm
+00:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,012:05:00 am
+01:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,01:05:00 am
+02:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,02:05:00 am
+03:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,03:05:00 am
+04:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,04:05:00 am
+05:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,05:05:00 am
+06:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,06:05:00 am
+07:00,210,95,90,60,55,80,45,30,2,3,40,4433,20,25,,,500,Normal,40,,Admin (Test User),,07:05:00 am
+Totals / कुल,,,,,,,,,,,,,Total No. of Bags(25),648,Total No. of Bags,2,Total Kg./Hour Production,16300,,,,,
+,,,,,,,,,,,,,,,Total No. of Bags(50),2,कुल किग्रा/घंटा,,,,,,
+
+
+BLOWER READINGS,,,,PRODUCTION SUMMARY,,,,,CALIBRATION
+Blower,DP,MR,,Item,No. of Bags,Quantity (kg),Total (kg),,Sensor,Temp,Value
+ID Blower,10,11,,Fine Powder,17,50,850,,Inlet,200,201
+FD Blower,12,13,,Crust / Papadi,19,50,950,,Outlet,,
+IFBD,14,15,,Startup – 25 kg,208,25,5200,,IFBD,,
+FBD %,16,17,,Startup – 50/1000 kg,,,,,FBD,,
+,,,,Packed Production – 25 kg,440,25,11000,,Chamber,,
+,,,,Packed Production – 50/1000 kg,2,50,100,,Cal. Due,2026-12-15,
+,,,,Total Production,,,18100,,,,
+
+Saved at,"28/11/2026, 4:42:26 pm" IST

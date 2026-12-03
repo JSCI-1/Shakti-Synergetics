@@ -1,0 +1,39 @@
+{
+  "review": "data-loss fixes + admin view-only + finish-column removal (base 463b1eb through working tree)",
+  "base": "463b1eb",
+  "head": "448fb67 + uncommitted working tree",
+  "verdict": "CHANGES_REQUESTED",
+  "build": "PASS (npm run build, vite 6.4.3, 5.15s, 0 errors)",
+  "purposeVerification": {
+    "A_processJobCardDurability": "Mostly achieved: logout flush awaits all mounted sections' sync (App.jsx), debounce cut 1200ms->400ms, beforeunload snapshot + remount re-upsert exists, date defaults to Asia/Kolkata today (en-CA locale yields yyyy-mm-dd). Two defects in the snapshot-restore path (finding 1).",
+    "B_batchTraceabilityPlacement": "Achieved: itemKey never null ('i:'+id, id always set by nextStamp()), idxByNo claims skip rows whose batch_ref belongs to a different batch; old rows (no batch_ref, numeric ids) still key by 'b:'+batch_no or 'i:'+id.",
+    "C_adminViewOnly_and_finishColumns": "Achieved in the hook (adminMode blocks both insert and write-back; admin read/loadSaved paths unchanged; operators unaffected since role==='admin' only). Finish columns removed from all three UIs; save payload, ENTRY_FIELDS, hasData, row-sync all still reference finish_start/finish_stop so no old row is dropped or mis-detected; colSpans recomputed correctly (15/16)."
+  },
+  "findings": [
+    {
+      "blocking": true,
+      "file": "src/components/SlurrySection.jsx",
+      "lines": "495-515 (mount flush) and 517-533 (beforeunload)",
+      "title": "Crash-recovery snapshot upsert can destroy the only copy of unsynced data and can clobber another operator's newer shared draft",
+      "evidence": "The mount effect does `await supabase.from('operator_shared_draft').upsert(...)` and then unconditionally `sessionStorage.removeItem(k)` without checking the upsert result. supabase-js resolves (does not throw) on network/API errors, so when the page is remounted while offline or before auth/RLS accepts the write, the upsert fails silently and the snapshot - the only copy of keystrokes never flushed (debounce 400ms window) - is deleted. Separately, the upsert has no updated_at guard and no merge: if operator B continued the draft after operator A's crash/close and then closed their browser, A's remount overwrites the shared row (which held B's newer entries) with A's older snapshot. It also runs for admins, bypassing the new admin view-only rule (direct table write, not via useSharedDraft).",
+      "consequence": "Permanent loss of the crashed operator's last unflushed entries (offline remount), and the shared row regresses to an older snapshot, hiding/deleting the other operator's entries for every reader (other operators, admin, Production Activity) until their own localStorage draft is re-merged - a direct violation of the 'data is never lost whatever happens' requirement.",
+      "correction": "Record savedAt in the snapshot. On restore: (1) check the upsert error and only removeItem when status is ok (keep and retry otherwise); (2) read the current row first and merge the snapshot into it (merge3 with the row as remote) or only overwrite when row.updated_at <= snapshot.savedAt or the row is missing; (3) skip the direct write when isAdminUser() is true."
+    },
+    {
+      "blocking": true,
+      "file": "src/components/QualityCheck/QualityCheck.jsx",
+      "lines": "2681-2713 (pushLiveActivity, uncommitted)",
+      "title": "Removing the already-saved guard makes reopening a saved QC batch overwrite its saved activity row with an unsaved 'live' one",
+      "evidence": "The old code counted quality_control_records for (tab, date, batch_no, dryer) and skipped the live push when the record existed. The new code always upserts qc_activity_live with saved:false on (uid,tab,batch_no,date,dryer). The FG restore effect (lines ~1827-1920) repopulates fgDraft when a saved (date,dryer,grade,batch) is reopened, which fires the fg live-push effect (deps include fgDraft) and pushes with the saved batch's identity. markLiveSaved had set saved:true,saved_at for that same conflict key; the unsaved upsert replaces it.",
+      "triggerPath": "Chemist saves an FG batch -> markLiveSaved(saved=true) -> later reopens that date/batch (restore effect populates the form) -> pushLiveActivity upserts saved:false over the same row.",
+      "consequence": "Production Activity (which sorts unsaved first and dedups per identity) shows the saved batch as 'being entered' by that chemist, saved_at is lost, and the 12h qc_activity_live_cleanup deletes the row entirely - the batch disappears from the QC activity feed. The removed guard existed precisely for this case ('prevents admins or other users who open the form for a saved batch from showing it as live again').",
+      "correction": "Keep the new stale-key deletion, but restore the saved-record existence check before pushing an unsaved row (the count query with .filter('values->>batch_no'...)/.filter('values->>dryer'...) for fg; for rm/ip compare against their identity), or skip the push when a saved record exists for the current key."
+    }
+  ],
+  "nonBlockingNotes": [
+    "useSharedDraft registers window.__jsciFlushDrafts during render (impure) and never removes entries on unmount; a stale entry can re-run a sync with the last-render blob - harmless (writes data that was already shared) but worth moving into an effect with cleanup.",
+    "syncNow is a no-op while a sync is in flight or suppressed; at logout the in-flight cycle still completes its write with the latest blob (latest.current is read after the read await), so no reachable loss path was found there.",
+    "itemKey 'i:'+Math.random() fallback is unreachable (rows are validated to have id, and emptyRow/nextStamp always set id); if it ever fired it would duplicate rows in mergeKeyed.",
+    "BatchOperatorActivity TRACE_FIELDS no longer counts finish_start/finish_stop as data; a legacy row containing only those two values would read as empty - no reachable break found since finish_tank is also present on such rows."
+  ]
+}

@@ -667,6 +667,18 @@ export default function QualityCheck({ user }) {
   // Auto-fill testedBy with logged-in user's name (falls back to empty for manual entry)
   const userName = user?.name || ''
 
+  // ── Modal state for QC detail popups ──
+  const [modalOpen, setModalOpen] = useState(false)
+  const [modalTab, setModalTab] = useState(null)      // 'rm', 'ip', 'fg'
+  const [modalRowData, setModalRowData] = useState(null)
+
+  // Open modal with row data
+  const openQcModal = (tab, rowData) => {
+    setModalTab(tab)
+    setModalRowData(rowData)
+    setModalOpen(true)
+  }
+
   // ── Active tab (persisted) ──
   const [activeTab, setActiveTab] = useDraft(`draft:${uid}:qc:activeTab`, 'rm')
   // ── Per-tab draft state ──
@@ -2212,6 +2224,16 @@ export default function QualityCheck({ user }) {
     }
   }, [activeTab])
 
+  // Push initial state to live activity on mount and when identity changes
+  // so the batch is immediately visible in Production Activity even if the
+  // operator hasn't typed anything yet.
+  useEffect(() => {
+    if (!supabaseReady || !supabase || !uid) return
+    // Small delay to ensure state is initialized
+    const timer = setTimeout(() => pushLiveActivity(activeTab), 100)
+    return () => clearTimeout(timer)
+  }, [activeTab, uid, supabaseReady])
+
   // Capture identity-field first-entry times (Batch No., Supplier, Invoice,
   // Time, Tested By, Date) which live in the BatchHeader, outside #qc-content.
   // Keyed by the identity keys the trigger/allow-list expect.
@@ -2224,6 +2246,8 @@ export default function QualityCheck({ user }) {
   }
 
   function handleTabChange(key) {
+    // Push current tab's draft to live activity before switching away
+    pushLiveActivity(activeTab)
     setActiveTab(key)
     setResetKey(k => k + 1)
   }
@@ -3160,7 +3184,17 @@ export default function QualityCheck({ user }) {
         <div className="qc-mat-title">{displayLabel}</div>
         {mat.type === 'spec' && (
           <>
-            <SpecTable params={mat.params} values={values} onChange={setVal} />
+            <SpecTable 
+              params={mat.params} 
+              values={values} 
+              onChange={setVal}
+              onRowClick={(data) => openQcModal('rm', {
+                materialId: rmSelected,
+                brand: rmBrand || '',
+                batch: rmBatchNo || '',
+                values: data
+              })}
+            />
             <OverallResult results={collectResults(mat, values)} />
           </>
         )}
@@ -3260,7 +3294,16 @@ export default function QualityCheck({ user }) {
               {ipMillRows.map((row, idx) => {
                 const suspVal = computeRowSusp(row.br, suspInputs)
                 return (
-                  <tr key={row.mill}>
+                  <tr 
+                    key={row.mill}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => openQcModal('ip', {
+                      testId: ipSelected,
+                      brand: ipBrand || '',
+                      batch: ipBatchNo || '',
+                      values: { mill: row.mill, br: row.br, suspension: suspVal, flowRate: row.flowRate, pass: row.pass }
+                    })}
+                  >
                     <td className="qc-ip-mill-name">{row.mill}</td>
                     <td className="qc-ip-mill-td">
                       <input
@@ -4008,7 +4051,16 @@ export default function QualityCheck({ user }) {
                           : (uplValues[row.id] ?? '')
                         const status = evaluate(val, row.rule)
                         return (
-                          <tr key={row.id}>
+                          <tr 
+                            key={row.id}
+                            style={{ cursor: 'pointer' }}
+                            onClick={() => openQcModal('fg', {
+                              productId: fgSelected,
+                              brand: fgBrand || '',
+                              batch: fgBatchNo || '',
+                              values: { parameter: row.parameter, value: val, specification: row.specDisplay }
+                            })}
+                          >
                             <td>{row.parameter}{row.unit ? ` (${row.unit})` : ''}</td>
                             <td>{row.specDisplay}</td>
                             <td>
@@ -4111,7 +4163,16 @@ export default function QualityCheck({ user }) {
                           : (row.sourceKey ? (values[row.sourceKey] ?? '') : (uplValues[row.id] ?? ''))
                         const status = evaluate(observed, row.rule)
                         return (
-                          <tr key={row.id}>
+                          <tr 
+                            key={row.id}
+                            style={{ cursor: 'pointer' }}
+                            onClick={() => openQcModal('fg', {
+                              productId: fgSelected,
+                              brand: fgBrand || '',
+                              batch: fgBatchNo || '',
+                              values: { parameter: row.parameter, value: observed, specification: row.specDisplay }
+                            })}
+                          >
                             <td>{row.parameter}{row.unit ? ` (${row.unit})` : ''}</td>
                             <td>{row.specDisplay}</td>
                             <td>
@@ -4409,6 +4470,89 @@ export default function QualityCheck({ user }) {
         </div>
       )}
 
+      {/* QC Detail Modal */}
+      {modalOpen && modalTab && modalRowData && (
+        <QCDetailModal
+          tab={modalTab}
+          rowData={modalRowData}
+          onClose={() => { setModalOpen(false); setModalTab(null); setModalRowData(null) }}
+        />
+      )}
+
+    </div>
+  )
+}
+
+// ─────────────────────────────────────────────────────────────
+// QCDetailModal — displays row data in a scrollable modal
+// ─────────────────────────────────────────────────────────────
+function QCDetailModal({ tab, rowData, onClose }) {
+  const getTabLabel = () => {
+    const labels = { rm: 'Raw Material', ip: 'In-Process', fg: 'Finished Goods' }
+    return labels[tab] || tab
+  }
+
+  const getMaterialLabel = () => {
+    if (tab === 'rm') {
+      const mat = RAW_MATERIALS.find(m => m.id === rowData.materialId)
+      return mat ? mat.label : '—'
+    } else if (tab === 'ip') {
+      const test = IN_PROCESS.find(t => t.id === rowData.testId)
+      return test ? test.label : '—'
+    } else if (tab === 'fg') {
+      const prod = FINISHED_GOODS.find(p => p.id === rowData.productId)
+      return prod ? prod.label : '—'
+    }
+    return '—'
+  }
+
+  return (
+    <div className="qc-modal-overlay" onClick={onClose}>
+      <div className="qc-modal-container" onClick={e => e.stopPropagation()}>
+        {/* Modal Header */}
+        <div className="qc-modal-header">
+          <div>
+            <div className="qc-modal-title">
+              {getTabLabel()} — {getMaterialLabel()}
+            </div>
+            <div className="qc-modal-subtitle">
+              {rowData.brand && `Brand: ${rowData.brand}`}
+              {rowData.batch && ` · Batch: ${rowData.batch}`}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="qc-modal-close"
+            aria-label="Close modal"
+          >
+            ✕
+          </button>
+        </div>
+
+        {/* Modal Content — scrollable */}
+        <div className="qc-modal-content">
+          <table className="qc-modal-table">
+            <thead>
+              <tr>
+                <th>Field</th>
+                <th>Value</th>
+              </tr>
+            </thead>
+            <tbody>
+              {Object.entries(rowData.values || {}).map(([key, value]) => {
+                const displayValue = value === null || value === undefined || value === '' ? '—' : String(value)
+                return (
+                  <tr key={key}>
+                    <td className="qc-modal-label">{key}</td>
+                    <td className="qc-modal-value">{displayValue}</td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
     </div>
   )
 }

@@ -1,0 +1,15 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {
+      "id": "BUG1-FLUSH-NOAWAIT",
+      "file": "src/App.jsx",
+      "line": 142,
+      "title": "Logout flush is fire-and-forget; Supabase write not guaranteed before signOut",
+      "detail": "window.__jsciFlushDrafts.forEach(fn => fn()) calls syncRef.current(), which is an async function that does a SELECT then INSERT/UPDATE. The forEach does not await the returned promises, so supabase.auth.signOut({ scope: 'global' }) is called (and the session token revoked) before the write completes. If inFlight.current is already true (a poll or debounce sync is in progress), syncRef.current returns immediately and the flush is a complete no-op. Because logout is a React state change and not a page navigation, the beforeunload/sessionStorage safety net does not fire.",
+      "consequence": "In-progress form data entered within the last debounce window (up to 400 ms), or all data since the last completed sync if inFlight is true, is lost on logout.",
+      "correction": "Await the promises returned by each flush function before calling signOut: await Promise.allSettled(window.__jsciFlushDrafts.map(fn => { try { return fn() } catch { return Promise.resolve() } })). syncRef.current is already async so its return value is a Promise<void>."
+    }
+  ],
+  "reviewDoc": "c:\\Users\\tokek\\Nashik JSCI\\shakti-synergetics\\.agents\\tasks\\fix-batch-bugs\\review.md"
+}

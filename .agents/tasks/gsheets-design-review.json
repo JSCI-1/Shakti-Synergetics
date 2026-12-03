@@ -1,0 +1,48 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {
+      "id": 1,
+      "severity": "MEDIUM",
+      "title": "Snapshot event_id keyed on per-INSERT source_pk breaks idempotency for re-prints; empty-key fallback then creates duplicate current rows, contradicting the no-duplicate guarantee",
+      "location": "§4 (snapshot event_id), §2.1 (source_pk), §5.2 item 2, §6.5",
+      "fix": "Either key the snapshot event_id and the Current-Records upsert on the stable logical identity (QC: (tab, coalesce(dryer,''), coalesce(batch_no,''), coalesce(date,'')); dryer: (date, dryer_type)) so re-prints collapse to one event/one row; or explicitly accept one snapshot per physical INSERT and reconcile the 'no duplicate current rows' wording in §5/§5.2/§10.2 accordingly. Resolve the §4/§5.2 vs §5/§10.2 contradiction."
+    },
+    {
+      "id": 2,
+      "severity": "MEDIUM",
+      "title": "FG Current-Records business key (date, dryer, batch_no) omits grade, so distinct FG reports (e.g. Export vs OMRI on same batch/day/dryer) overwrite each other in the mirror",
+      "location": "§5.2 (QC Current Records key for FG), §5.3",
+      "fix": "Include grade (and arguably product) in the FG Current-Records key: (date, dryer, batch_no, grade), components coalesced to '' per the §5.2 empty rule; mirror in §5.3 payload key cells. The app and the qc_activity_draft upsert key (dryer, log_date, grade) treat grade as distinguishing, so collapsing grades loses finalized reports."
+    },
+    {
+      "id": 3,
+      "severity": "NIT",
+      "title": "Wholly-empty FG business key fallback is effectively dead code because values.dryer is always non-empty (fgDraft.dryer || 'ND1'); §5.2/§3.2 overstate it as a live FG risk",
+      "location": "§5.2 item 2, §3.2 (singleton identity)",
+      "fix": "Note that for FG the dryer key component is always present (stored without null-coalesce), so the all-empty fallback applies in practice only to RM/IP once their finalize paths exist. Keep the mechanism; correct the framing."
+    },
+    {
+      "id": 4,
+      "severity": "NIT",
+      "title": "QC field_entry_ts carry-forward keyed on source_pk (fresh id per INSERT) is inert in the append-only model but is presented as functional",
+      "location": "§3.2 (carry-forward scoping and QC trigger body)",
+      "fix": "State that QC update events are expected to carry field_entry_ts = NULL (entry rows live under a different physical id) and that the authoritative entry time is the original entry event row in Field Change History; or, if a populated value is required, key the carry-forward on the logical identity tuple rather than source_pk."
+    },
+    {
+      "id": 5,
+      "severity": "NIT",
+      "title": "ip_mill_rows whole-array field-change emission does not specify canonical serialization for old_value/new_value, risking spurious diffs and unstable event_id hashing",
+      "location": "§3.2.0 (qc_ip allow-list, ip_mill_rows note)",
+      "fix": "Compare ip_mill_rows as jsonb (canonical key order) not text, and store a canonical jsonb::text form; add this to §3.2.0. Latent (RM/IP not yet written) but pin down before IP goes live."
+    },
+    {
+      "id": 6,
+      "severity": "NIT",
+      "title": "§9 claim that the 'when others' handler makes an out-of-order 022-before-021 apply safely degrade overstates plpgsql guarantees",
+      "location": "§9 (apply-order belt-and-suspenders), §10 (trigger skeleton)",
+      "fix": "Keep 'apply 021 strictly before 022' as the real rule; describe the when-others handler as a best-effort secondary guard relying on plpgsql deferred name resolution, not a guarantee that out-of-order apply is fully supported."
+    }
+  ],
+  "reviewDoc": "c:\\Users\\tokek\\Nashik JSCI\\shakti-synergetics\\.agents\\tasks\\gsheets-design-review.md"
+}

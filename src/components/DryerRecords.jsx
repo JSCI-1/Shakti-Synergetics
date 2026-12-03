@@ -67,7 +67,8 @@ function getRow(record, i) {
   return r
 }
 
-function buildEventsTrail(events, fallbackTs) {
+function buildEventsTrail(events, fallbackTs, lastSavedAt) {
+  // Priority 1: Display events (edit history with timestamps)
   if (Array.isArray(events) && events.length > 0) {
     return events.map((e, idx) => {
       const label = idx === 0 ? 'Original' : `Edited`
@@ -78,7 +79,29 @@ function buildEventsTrail(events, fallbackTs) {
       return ts ? `${label}: ${ts}` : label
     }).join('\n')
   }
-  return fallbackTs || ''
+  
+  // Priority 2: Use the saved display timestamp (already formatted)
+  // This is what DryerSection saved when the hourly row was stored
+  if (fallbackTs && typeof fallbackTs === 'string' && fallbackTs.trim()) {
+    return fallbackTs
+  }
+  
+  // Priority 3: Try to format lastSavedAt ISO string as fallback
+  if (lastSavedAt && typeof lastSavedAt === 'string') {
+    try {
+      const d = new Date(lastSavedAt)
+      if (!Number.isNaN(d.getTime())) {
+        return d.toLocaleTimeString('en-IN', {
+          hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true,
+          timeZone: 'Asia/Kolkata',
+        })
+      }
+    } catch (e) {
+      // Fall through
+    }
+  }
+  
+  return ''
 }
 
 const PAGE_SIZE = 30
@@ -185,7 +208,31 @@ function ReadonlyLogTable({ record }) {
             {TIME_SLOTS.map((slot, i) => {
               const row = getRow(record, i)
               const hasSaved = !!row.saved || !!row.timestamp
-              const trail = buildEventsTrail(row.__events, row.timestamp)
+              
+              // Generate timestamp from __ts data if timestamp field is empty
+              let displayTimestamp = row.timestamp || ''
+              if (!displayTimestamp && row.__ts && typeof row.__ts === 'object') {
+                // Get the first available ISO timestamp from __ts
+                const isoTimestamps = Object.values(row.__ts).filter(ts => typeof ts === 'string' && ts)
+                if (isoTimestamps.length > 0) {
+                  try {
+                    const tsDate = new Date(isoTimestamps[0])
+                    if (!Number.isNaN(tsDate.getTime())) {
+                      displayTimestamp = tsDate.toLocaleTimeString('en-IN', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                        hour12: true,
+                        timeZone: 'Asia/Kolkata',
+                      })
+                    }
+                  } catch (e) {
+                    // Fallback to empty
+                  }
+                }
+              }
+              
+              const trail = buildEventsTrail(row.__events, displayTimestamp, row.last_saved_at)
 
               return (
                 <tr key={slot}
@@ -252,7 +299,9 @@ function ReadonlyLogTable({ record }) {
 
                   {/* Timestamp */}
                   <td className="dr-td-ts">
-                    {trail
+                    {row.timestamp && typeof row.timestamp === 'string' && row.timestamp.trim()
+                      ? <span className="dr-ts-badge" style={{ whiteSpace: 'pre-line' }}>{row.timestamp}</span>
+                      : trail && typeof trail === 'string' && trail.trim()
                       ? <span className="dr-ts-badge" style={{ whiteSpace: 'pre-line' }}>{trail}</span>
                       : <span className="dr-ts-empty">—</span>}
                   </td>
@@ -524,12 +573,19 @@ function RecordCard({ record, onClick }) {
     const skip = new Set(['timestamp','saved','__ts','__hist','__events','__last_saved_at','maintenance','operator_name'])
     return Object.keys(r).some(k => !skip.has(k) && (r[k] ?? '').toString().trim() !== '')
   }).length
+  
+  const isInProgress = record.status === 'in_progress'
+  const statusColor = isInProgress ? '#ff9800' : '#4caf50'
+  const statusLabel = isInProgress ? '🔄 In Progress' : '✅ Saved'
 
   return (
     <button type="button" className="drec-card" onClick={() => onClick(record)}>
       <div className="drec-card-top">
         <span className="drec-card-dryer">{dryerLabel}</span>
         <span className="drec-card-date">{formatDate(record.date)}</span>
+        <span style={{ marginLeft: 'auto', fontSize: '12px', fontWeight: 600, color: statusColor, display: 'flex', alignItems: 'center', gap: '4px' }}>
+          {statusLabel}
+        </span>
       </div>
       <div className="drec-card-meta">
         {record.operator && <span className="drec-card-chip">👤 {record.operator}</span>}
@@ -541,7 +597,7 @@ function RecordCard({ record, onClick }) {
           <span className="drec-card-chip">{filledHours}/24 hrs</span>
         )}
       </div>
-      <div className="drec-card-saved">Saved: {formatSavedAt(record.created_at)}</div>
+      <div className="drec-card-saved">{isInProgress ? 'Last Update' : 'Saved'}: {formatSavedAt(record.created_at)}</div>
     </button>
   )
 }
@@ -567,13 +623,69 @@ export default function DryerRecords() {
     setLoading(true)
     setError('')
     try {
+      const recordMap = new Map()
+      
+      // Fetch in-progress records from dryer_hourly_draft (most recent by date/dryer)
+      const draftRes = await supabase
+        .from('dryer_hourly_draft')
+        .select('dryer_type, log_date, operator, last_saved_at')
+        .order('log_date', { ascending: false })
+      
+      if (draftRes.data && Array.isArray(draftRes.data)) {
+        const byKey = new Map()
+        draftRes.data.forEach(d => {
+          if (!d.dryer_type || !d.log_date) return
+          const key = `${d.dryer_type}|${d.log_date}`
+          if (!byKey.has(key)) {
+            byKey.set(key, {
+              id: `draft_${d.dryer_type}_${d.log_date}`,
+              created_at: d.last_saved_at,
+              dryer_type: d.dryer_type,
+              date: d.log_date,
+              operator: d.operator || '',
+              incharge: '',
+              batch_no: '',
+              total_production: null,
+              log_rows: [],
+              status: 'in_progress',
+              __sortKey: 0,  // In progress comes first
+            })
+          }
+        })
+        byKey.forEach(r => recordMap.set(`${r.dryer_type}|${r.date}`, r))
+      }
+      
+      // Fetch saved records from dryer_logs
       const { data, error: err } = await supabase
         .from('dryer_logs')
         .select('id, created_at, dryer_type, date, operator, incharge, batch_no, total_production, fine_powder_bags, fine_powder_qty, fine_powder, crust_papadi_bags, crust_papadi_qty, crust_papadi, startup_bags, startup_qty, startup, packed_production_bags, packed_production_qty, packed_production, startup_25_bags, startup_25_qty, startup_25, startup_50_bags, startup_50_qty, startup_50, packed_production_25_bags, packed_production_25_qty, packed_production_25, packed_production_50_bags, packed_production_50_qty, packed_production_50, id_blower_dp, id_blower_mr, fd_blower_dp, fd_blower_mr, chamber_dp, chamber_mr, fbd_pct_dp, fbd_pct_mr, calibration_due, calibration_sensors, log_rows')
         .order('created_at', { ascending: false })
         .limit(500)
       if (err) throw err
-      setRecords(data || [])
+      
+      // Add saved records (only if not already in progress)
+      if (data && Array.isArray(data)) {
+        data.forEach(r => {
+          const key = `${r.dryer_type}|${r.date}`
+          if (!recordMap.has(key)) {
+            recordMap.set(key, {
+              ...r,
+              status: 'saved',
+              __sortKey: 1,  // Saved comes after in progress
+            })
+          }
+        })
+      }
+      
+      // Convert to array and sort: in-progress first, then by created_at desc
+      const sorted = Array.from(recordMap.values()).sort((a, b) => {
+        if (a.__sortKey !== b.__sortKey) return a.__sortKey - b.__sortKey
+        const ta = a.created_at ? new Date(a.created_at).getTime() : 0
+        const tb = b.created_at ? new Date(b.created_at).getTime() : 0
+        return tb - ta  // most recent first within each status
+      })
+      
+      setRecords(sorted)
     } catch (e) {
       setError(e.message || 'Failed to load records.')
     } finally {

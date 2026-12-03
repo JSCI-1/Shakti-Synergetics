@@ -1,0 +1,24 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {
+      "label": "UPL grade-selector scope creep",
+      "severity": "non-blocking",
+      "confidence": "confirmed",
+      "detail": "The committed diff restructures the UPL button into a Normal/UPL Export/UPL OMRI/Colour grade dropdown and rewrites grade labels, beyond the plan's FG-only minimal-change scope. Additive and self-consistent (colour/normal never index UPL_GRADES), degrades gracefully, does not break. Should be acknowledged as intentional rather than accidental."
+    },
+    {
+      "label": "hideTests depends on an uncommitted file",
+      "severity": "non-blocking",
+      "confidence": "confirmed",
+      "detail": "Committed grade code reads UPL_GRADES[uplGrade].hideTests, but that property is added only in the uncommitted src/data/uplData.js. In the committed state it resolves to undefined ?? [], so WDG test-hiding under a UPL grade is inert (safe) until uplData.js is committed alongside this change. Confirm the companion file is committed."
+    },
+    {
+      "label": "Build evidence captured on working tree, not the isolated commit",
+      "severity": "non-blocking",
+      "confidence": "confirmed",
+      "detail": "npm run build exit 0 was recorded against a tree that includes the uncommitted uplData.js. The committed code is a strict graceful-degradation subset, so it still builds, but the two were not built in isolation."
+    }
+  ],
+  "reviewDoc": "c:\\Users\\tokek\\Nashik JSCI\\shakti-synergetics\\.agents\\tasks/qc-fg-review.md"
+}

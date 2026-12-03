@@ -2,7 +2,7 @@ import React from 'react'
 import ResultBadge from './ResultBadge.jsx'
 import { evaluate } from '../../utils/qualityUtils.js'
 
-export default function SpecTable({ params, values, onChange }) {
+export default function SpecTable({ params, values, onChange, onRowClick }) {
   const hasAnyRule = params.some(p => p.rule)
 
   return (
@@ -21,7 +21,12 @@ export default function SpecTable({ params, values, onChange }) {
             const val    = values[param.id] ?? ''
             const result = evaluate(val, param.rule)
             return (
-              <tr key={param.id} className={result === 'FAIL' ? 'qc-row-fail' : ''}>
+              <tr 
+                key={param.id} 
+                className={result === 'FAIL' ? 'qc-row-fail' : ''}
+                style={{ cursor: onRowClick ? 'pointer' : 'auto' }}
+                onClick={() => onRowClick && onRowClick({ paramId: param.id, paramName: param.name, value: val })}
+              >
                 <td className="qc-param-name">
                   {param.name}
                   {param.method && <div className="qc-method">{param.method}</div>}

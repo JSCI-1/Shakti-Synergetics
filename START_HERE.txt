@@ -1,0 +1,241 @@
+╔════════════════════════════════════════════════════════════════════════════╗
+║                     TIMESTAMP VERIFICATION GUIDE                          ║
+║                        START HERE - READ THIS FIRST                       ║
+╚════════════════════════════════════════════════════════════════════════════╝
+
+Your question: "Are timestamps actually stored in Supabase?"
+
+ANSWER: We're going to find out with safe SQL queries.
+
+═══════════════════════════════════════════════════════════════════════════════
+
+📂 FILES IN THIS FOLDER:
+
+  1. ⭐ START_HERE.txt (THIS FILE)
+     → You are here - overview
+
+  2. 📖 README_DEBUG.md 
+     → Master guide - quick start, file descriptions, timeline
+     
+  3. 📋 DEBUG_TIMESTAMP_GUIDE.txt
+     → Decision tree, what to look for, interpretation guide
+     
+  4. 🔍 HOW_TO_RUN_SQL.md
+     → Step-by-step visual instructions with screenshots
+     
+  5. 💾 VERIFY_TIMESTAMPS.sql
+     → 7 safe SQL queries ready to copy-paste
+     
+  6. 📚 DEBUG_QUERIES.md
+     → Detailed explanation of each query
+
+═══════════════════════════════════════════════════════════════════════════════
+
+⚡ QUICK PATH (3 MINUTES):
+
+   1. Read section below: "WHAT WE'RE CHECKING"
+   
+   2. Go to: https://app.supabase.com
+      - Select your Nashik JSCI project
+      - Left sidebar → SQL Editor
+      - New Query
+   
+   3. Copy this query from VERIFY_TIMESTAMPS.sql:
+   
+      SELECT 
+        dryer_type,
+        date,
+        created_at,
+        jsonb_pretty(log_rows->0) as first_hour_data
+      FROM dryer_logs
+      WHERE created_at > NOW() - INTERVAL '30 days'
+      ORDER BY created_at DESC
+      LIMIT 1;
+   
+   4. Paste into Supabase
+   
+   5. Click "Run"
+   
+   6. Look at "first_hour_data" column:
+      
+      ✅ See: "timestamp": "09:26:25 pm" → DATA IS STORED
+      ❌ See: "timestamp": null → DATA IS NOT STORED
+
+═══════════════════════════════════════════════════════════════════════════════
+
+🎯 WHAT WE'RE CHECKING:
+
+   For the past month, operators have been filling the Dryer Section.
+   Each time they click "Save" for an hourly entry, a timestamp should be recorded.
+   
+   We need to know: Are those timestamps ACTUALLY in the database?
+   
+   Location to check:
+   
+   ┌─ dryer_logs (Saved log sheets)
+   │  ├─ log_rows (Array of 24 hourly entries)
+   │  │  ├─ [0] First hour (08:00)
+   │  │  │   ├─ timestamp: "09:26:25 pm" ← WE'RE LOOKING FOR THIS
+   │  │  │   ├─ operator_name: "John Doe"
+   │  │  │   └─ ...other fields
+   │  │  ├─ [1] Second hour (09:00)
+   │  │  ├─ [2] Third hour (10:00)
+   │  │  └─ ... through [23]
+   │  └─ created_at: When the log was saved
+   │
+   └─ OR in dryer_hourly_draft (Live drafts)
+      └─ values: { timestamp, operator_name, ...fields }
+
+═══════════════════════════════════════════════════════════════════════════════
+
+✅ IF TIMESTAMPS ARE STORED:
+
+   What it means:
+   • Operators ARE saving with timestamps
+   • Data IS in the database
+   • Issue is with DISPLAY, not saving
+   
+   What to do:
+   • Check DryerRecords.jsx (the display code)
+   • Verify row.timestamp is being read
+   • Check buildEventsTrail() function
+   • Ensure UI is rendering the data
+
+═══════════════════════════════════════════════════════════════════════════════
+
+❌ IF TIMESTAMPS ARE NOT STORED:
+
+   What it means:
+   • Timestamps are NOT being saved
+   • Issue is with SAVE logic, not display
+   
+   What to do:
+   • Check DryerSection.jsx (the save code)
+   • Verify stamp12hr() function is working
+   • Check if values.timestamp is being populated
+   • Verify the UPSERT to dryer_hourly_draft includes values
+
+═══════════════════════════════════════════════════════════════════════════════
+
+🛡️ IS THIS SAFE?
+
+   YES - 100% SAFE
+   
+   • All queries are SELECT only (read-only)
+   • No data modifications
+   • No data deletion
+   • No table structure changes
+   • Can run unlimited times
+   • Zero risk to live system
+
+═══════════════════════════════════════════════════════════════════════════════
+
+🚀 NOW WHAT?
+
+   Step 1: Read README_DEBUG.md (5 minutes)
+   Step 2: Follow HOW_TO_RUN_SQL.md (3 minutes)
+   Step 3: Run Query 1 from VERIFY_TIMESTAMPS.sql (1 minute)
+   Step 4: Check the result
+   
+   Total time: 9 minutes
+   Result: Definitive answer about timestamp data
+
+═══════════════════════════════════════════════════════════════════════════════
+
+📊 EXPECTED OUTPUT EXAMPLE:
+
+   GOOD (Timestamp IS there):
+   ──────────────────────────────
+   first_hour_data:
+   {
+     "timestamp": "09:26:25 pm",
+     "operator_name": "Priyanka Raikwad Devskar",
+     "temp_inlet": "180",
+     "temp_outlet": "175",
+     "kg_per_hr": "45.5",
+     "batch_no": "4586 IP",
+     "__events": [
+       {
+         "type": "save",
+         "ts": "2026-12-01T09:26:25.123Z"
+       }
+     ]
+   }
+   
+   BAD (Timestamp missing):
+   ──────────────────────────────
+   first_hour_data:
+   {
+     "timestamp": null,
+     "operator_name": "Priyanka Raikwad Devskar",
+     "temp_inlet": "180",
+     "kg_per_hr": "45.5"
+   }
+
+═══════════════════════════════════════════════════════════════════════════════
+
+❓ QUICK Q&A:
+
+   Q: What do I do?
+   A: Run the SQL query in Supabase SQL Editor
+   
+   Q: Where do I run it?
+   A: https://app.supabase.com → SQL Editor → New Query
+   
+   Q: Will I break anything?
+   A: NO - These are read-only queries
+   
+   Q: How long does it take?
+   A: 1-3 seconds to run
+   
+   Q: What if I get an error?
+   A: That's information - share the error message
+   
+   Q: Which file should I read first?
+   A: README_DEBUG.md (master guide)
+   
+   Q: Then what?
+   A: Follow HOW_TO_RUN_SQL.md (step-by-step)
+   
+   Q: Then what?
+   A: Run Query 1 from VERIFY_TIMESTAMPS.sql
+   
+   Q: Can I run all 7 queries?
+   A: YES - there's no limit
+
+═══════════════════════════════════════════════════════════════════════════════
+
+📍 FILE READING ORDER:
+
+   1st → This file (you're reading it)
+   2nd → README_DEBUG.md (overview & context)
+   3rd → HOW_TO_RUN_SQL.md (step-by-step guide)
+   4th → Run Query 1 from VERIFY_TIMESTAMPS.sql (get the answer)
+   5th → DEBUG_QUERIES.md (if you need to understand Query 1 better)
+   6th → DEBUG_TIMESTAMP_GUIDE.txt (if you need to interpret results)
+
+═══════════════════════════════════════════════════════════════════════════════
+
+🎯 YOUR GOAL:
+
+   After running these queries, you will know:
+   
+   ✓ Are timestamps in the database? (YES/NO)
+   ✓ In which table? (dryer_logs / dryer_hourly_draft / both)
+   ✓ How many records have them? (all / some / none)
+   ✓ What format are they? (en-IN 12-hour time)
+   ✓ Is new data being saved? (check most recent timestamp)
+
+═══════════════════════════════════════════════════════════════════════════════
+
+✨ NEXT ACTION:
+
+   Open: README_DEBUG.md
+   
+   Then follow the instructions step by step.
+
+═══════════════════════════════════════════════════════════════════════════════
+
+                    You've got this! Let's find the data! 🔍
+
+═══════════════════════════════════════════════════════════════════════════════

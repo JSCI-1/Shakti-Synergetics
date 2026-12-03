@@ -1,0 +1,287 @@
+================================================================================
+TIMESTAMP DATA VERIFICATION GUIDE FOR NASHIK JSCI
+================================================================================
+
+PURPOSE:
+Verify if timestamp data is actually stored in Supabase, and help identify 
+where the data might be missing or not displaying correctly.
+
+================================================================================
+THREE FILES PROVIDED:
+================================================================================
+
+1. VERIFY_TIMESTAMPS.sql
+   - Contains 7 safe SQL queries
+   - All are READ-ONLY (no modifications)
+   - Each query checks timestamps from different angles
+   - Instructions for interpreting each result
+
+2. HOW_TO_RUN_SQL.md
+   - Step-by-step visual guide
+   - How to access Supabase SQL Editor
+   - How to copy and run queries
+   - Examples of good vs bad output
+   - Decision tree to interpret results
+
+3. DEBUG_QUERIES.md
+   - Detailed explanations of each query
+   - What each query shows and why it matters
+   - Expected output examples
+   - What "good" and "bad" results look like
+
+================================================================================
+QUICK START (DO THIS FIRST):
+================================================================================
+
+1. Open: https://app.supabase.com
+2. Select your Nashik JSCI project
+3. Go to: SQL Editor → New Query
+4. Copy this query:
+
+   SELECT 
+     dryer_type,
+     date,
+     created_at,
+     jsonb_pretty(log_rows->0) as first_hour_data
+   FROM dryer_logs
+   WHERE created_at > NOW() - INTERVAL '30 days'
+   ORDER BY created_at DESC
+   LIMIT 1;
+
+5. Click "Run"
+6. Look at the output:
+
+   ✅ GOOD: You see "timestamp": "09:26:25 pm"
+   ❌ BAD:  You see "timestamp": null or timestamp missing
+
+================================================================================
+WHAT TIMESTAMPS SHOULD LOOK LIKE:
+================================================================================
+
+GOOD (Timestamp stored correctly):
+{
+  "timestamp": "09:26:25 pm",
+  "operator_name": "Priyanka Raikwad Devskar",
+  "temp_inlet": "180",
+  "kg_per_hr": "45.5",
+  "__events": [
+    {"type": "save", "ts": "2026-12-01T09:26:25.123Z"}
+  ]
+}
+
+BAD (Timestamp missing or null):
+{
+  "timestamp": null,
+  "operator_name": "Priyanka Raikwad Devskar",
+  "temp_inlet": "180",
+  "kg_per_hr": "45.5"
+}
+
+================================================================================
+WHICH QUERIES TO RUN:
+================================================================================
+
+If you want to check: Run Query:
+─────────────────────────────────
+Quick check            → Query 1 (fastest)
+See how many have TS   → Query 2 (count)
+See actual TS values   → Query 3 (sample timestamps)
+Check live drafts      → Query 4 (hourly_draft table)
+Compare saved vs live  → Query 5 (distribution)
+See all 24 hours' TS   → Query 6 (array of all timestamps)
+See data volume        → Query 7 (summary stats)
+
+================================================================================
+AFTER RUNNING QUERIES - WHAT TO LOOK FOR:
+================================================================================
+
+✅ Signs timestamps ARE stored:
+   - Query 1 output contains: "timestamp": "09:26:25 pm"
+   - Query 2 shows: hours_with_timestamp = 24 (or close)
+   - Query 3 shows: Multiple timestamps like "09:26:25 pm", "09:30:00 pm"
+   - Query 6 shows: Array filled with times, not nulls
+
+🟡 Signs timestamps are PARTIAL (some but not all):
+   - Query 2: Some records have timestamps, others don't
+   - Query 3: Mix of actual times and NULL values
+   - Query 6: Array has some times but many nulls
+
+❌ Signs timestamps are NOT stored:
+   - Query 1 returns: "timestamp": null or error
+   - Query 2 shows: hours_with_timestamp = 0
+   - Query 3 shows: All NULL values
+   - Query 6 shows: Array of all nulls
+
+================================================================================
+IF TIMESTAMPS ARE STORED (✅):
+================================================================================
+
+That means:
+1. Operators ARE saving with timestamps
+2. Data IS in the database
+3. Issue is NOT with saving logic
+4. Issue must be with DISPLAY logic in the UI
+
+Next step:
+- Check ProductionActivity.jsx and DryerRecords.jsx
+- Verify row.timestamp is being read correctly
+- Check buildEventsTrail() function
+- Ensure timestamp column is rendering the data
+
+================================================================================
+IF TIMESTAMPS ARE MISSING (❌):
+================================================================================
+
+That means:
+1. Timestamps are NOT being saved to the database
+2. Issue is with saving logic, not display
+3. The DryerSection save function needs to be checked
+4. The stamp12hr() function may not be working
+
+Areas to check:
+- DryerSection.jsx line ~1115: Where timestamp is created with stamp12hr()
+- DryerSection.jsx line ~1140: Where localValues.timestamp = ts
+- Verify stamp12hr() is returning a valid string
+- Check if saveRow() is actually calling the timestamp assignment
+
+================================================================================
+TIMESTAMPS BEING SAVED BY DRYER SECTION:
+================================================================================
+
+When an operator clicks "Save" for a single hour in Dryer Section:
+
+1. DryerSection.jsx creates: timestamp = stamp12hr() 
+   → Returns: "09:26:25 pm" (en-IN 12-hour format with seconds)
+
+2. This gets stored in: values.timestamp = "09:26:25 pm"
+
+3. Gets saved to dryer_hourly_draft table in JSONB "values" column
+
+4. When "Save Log Sheet" clicked:
+   - loadSavedHoursForLog() reads from dryer_hourly_draft
+   - Extracts values (which includes timestamp)
+   - Saves to dryer_logs.log_rows array
+
+5. DryerRecords.jsx reads:
+   - Gets log_rows[0] through log_rows[23]
+   - Each row should have row.timestamp = "09:26:25 pm"
+   - Displays in Timestamp column
+
+================================================================================
+QUERIES ORDERED BY USEFULNESS:
+================================================================================
+
+1. Query 1 - FASTEST (Start here)
+   Purpose: See if any timestamp exists
+   Time: 1 second
+   
+2. Query 2 - COUNTING (See data volume)
+   Purpose: How many records have all 24 timestamps
+   Time: 2-3 seconds
+   
+3. Query 3 - SAMPLE VALUES (See actual timestamps)
+   Purpose: What do real timestamps look like
+   Time: 1-2 seconds
+   
+4. Query 7 - SUMMARY (Understand scale)
+   Purpose: How much data total exists
+   Time: 1 second
+
+5. Query 4 - DRAFT DATA (Check live entries)
+   Purpose: See unsaved hourly drafts
+   Time: 2-3 seconds
+   
+6. Query 6 - ALL HOURS (Complete view)
+   Purpose: See all 24 hours' timestamps at once
+   Time: 2-3 seconds
+   
+7. Query 5 - COMPARISON (Saved vs Live)
+   Purpose: Understand data flow between tables
+   Time: 2-3 seconds
+
+================================================================================
+SAFE? WILL THESE HARM DATA?
+================================================================================
+
+YES, 100% SAFE.
+
+All queries in VERIFY_TIMESTAMPS.sql:
+- Use SELECT only (read-only)
+- Do NOT modify, delete, or insert data
+- Do NOT change table structure
+- Do NOT affect operators' workflow
+- Can run unlimited times with no risk
+
+You can run all 7 queries in any order, multiple times, with no problems.
+
+================================================================================
+HOW LONG TO RUN:
+================================================================================
+
+Each query typically takes 1-3 seconds to execute.
+If a query takes longer than 10 seconds, the database might be busy.
+Wait and try again.
+
+================================================================================
+QUESTIONS TO ANSWER:
+================================================================================
+
+After running the queries, you'll be able to answer:
+
+1. Are timestamps in the database at all?
+2. If yes, in which table(s)? (dryer_logs? dryer_hourly_draft? both?)
+3. If yes, how many records have them? (all? some? one?)
+4. If yes, do all 24 hours have timestamps? (usually yes/no)
+5. What format are they in? (should be "HH:MM:SS am/pm")
+6. When was the most recent timestamp? (shows recency)
+7. Is data still being saved? (from the timestamps)
+
+================================================================================
+SHARE RESULTS WITH DEVELOPER:
+================================================================================
+
+When you run Query 1, share:
+1. What you see in "first_hour_data" column
+2. The date of the record (shows how recent)
+3. Whether timestamp appears or is null
+
+Example good response:
+"Query 1 returned data from 2026-12-01, timestamp shows '09:26:25 pm'"
+
+Example bad response:
+"Query 1 returned data but timestamp is null"
+
+This will help the developer know exactly where to look in the code!
+
+================================================================================
+QUESTIONS ANSWERED:
+================================================================================
+
+Q: Is this safe to run?
+A: YES - 100% read-only, no data modifications
+
+Q: Will I break anything?
+A: NO - These are SELECT statements only
+
+Q: Can I run multiple times?
+A: YES - Unlimited times, no problem
+
+Q: How do I interpret the results?
+A: See HOW_TO_RUN_SQL.md for examples
+
+Q: What if no results come back?
+A: Check the date range, adjust if needed (see Query 7 first)
+
+Q: What if there's an error?
+A: That's data-related, not harmful - just tells you something is wrong
+
+Q: Should I try these?
+A: YES - This is the fastest way to diagnose the issue
+
+================================================================================
+
+For detailed instructions, see: HOW_TO_RUN_SQL.md
+For complete query explanations, see: DEBUG_QUERIES.md
+For the actual SQL, see: VERIFY_TIMESTAMPS.sql
+
+================================================================================

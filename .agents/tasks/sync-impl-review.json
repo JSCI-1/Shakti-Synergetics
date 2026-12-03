@@ -1,0 +1,11 @@
+{
+  "verdict": "APPROVED",
+  "findings": [
+    {
+      "severity": "LOW",
+      "label": "QC snapshot column order is per-row derived",
+      "detail": "writeQcSnapshot_ builds its header from Object.keys(vals).sort() on each snapshot, so two QC/FG saves with different populated values keys can map the same measurement under different columns. ensureHeader_ grows the header and upsertByKey_ pads to width so nothing is lost, but column alignment across heterogeneous rows is best-effort. Non-blocking; if strict alignment is wanted later, drive QC headers from the fixed per-kind allow-list as the Dryer writers already do."
+    }
+  ],
+  "reviewDoc": "c:\\Users\\tokek\\Nashik JSCI\\shakti-synergetics/.agents/tasks/sync-impl-review.md"
+}

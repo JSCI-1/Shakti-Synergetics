@@ -241,6 +241,30 @@ export default function SlurryConsumption() {
       deleteSharedDraft('slurry_consumption', entryDate)
       clearFormDraft()
       loadPrevCumDiff()
+
+      // Trigger email notification
+      const dedup_key = `consumption:${entryDate}:${uid}`
+      const summary = [
+        ['Date', entryDate],
+        ['Opening Bal.', form.opening_bal || '—'],
+        ['Total Batches', form.total_batches || '—'],
+        ['Closing Bal.', form.closing_bal || '—'],
+        ['Slurry Consumed', form.slurry_consumed || '—'],
+        ['Production', form.production || '—'],
+        ['Diff', form.diff || '—'],
+        ['Cumulative Diff', form.cumulative_diff || '—'],
+        ['Prepared By', form.prepared_by || '—'],
+        ['Approved By', form.approved_by || '—'],
+      ]
+      supabase.functions.invoke('send-batch-email', {
+        body: {
+          kind: 'consumption',
+          dedup_key,
+          subject: `Slurry Consumption Report - ${fmtDmy(entryDate)}`,
+          file_name: `slurry-consumption-${entryDate}.xlsx`,
+          summary,
+        },
+      }).catch(e => console.error('Email trigger failed:', e))
     }
   }
 

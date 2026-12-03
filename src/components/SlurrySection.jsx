@@ -891,6 +891,28 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
       // batches stay, so Batch Traceability keeps its rows for this date.
       setBatchErrors({})
       setSavedInfo({ created_at: new Date().toISOString() })
+      
+      // Trigger batch email for Process Job Card
+      try {
+        const { error: emailErr } = await supabase.functions.invoke('send-batch-email', {
+          body: {
+            kind: 'process',
+            dedup_key: `pjc-${form.date}-${Date.now()}`,
+            subject: `Process Job Card - ${form.date}`,
+            file_name: `process-job-card-${form.date}.xlsx`,
+            summary: [
+              ['Date', form.date || ''],
+              ['Operator', form.operator_name || ''],
+              ['Shift', autoShift() || ''],
+              ['Status', 'Saved'],
+            ],
+            ops: [ { op: 'banner', text: 'Process Job Card Report' } ],
+          }
+        })
+        if (emailErr) console.error('Email trigger failed:', emailErr.message)
+      } catch (err) {
+        console.error('Email function error:', err.message)
+      }
     }
   }
 
