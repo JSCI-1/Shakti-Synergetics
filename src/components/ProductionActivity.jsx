@@ -493,6 +493,7 @@ export default function ProductionActivity() {
   const qcLiveRowRef = useRef(null)  // realtime channel for the expanded row
   const [dryerTableRows, setDryerTableRows] = useState([])  // Saved dryer records for table view
   const [modalDryerId, setModalDryerId] = useState(null)  // Which dryer record to show in modal (not inline)
+  const [modalQcId, setModalQcId] = useState(null)        // Which QC record to show in modal (not inline)
   const dryerLiveRowRef = useRef(null)  // realtime channel for expanded dryer row
 
   // When a row is expanded, subscribe to live changes for that specific row
@@ -897,52 +898,29 @@ export default function ProductionActivity() {
                     : r.tab === 'rm'
                     ? (v.material || v.selected || '—')
                     : '—'
-                  const isOpen = openRowId === r.id
                   return (
-                    <>
-                      <tr
-                        key={r.id}
-                        style={{ borderBottom: isOpen ? 'none' : '1px solid #ede5d0', background: isSaved ? '#fff' : '#fffbf2', cursor: 'pointer' }}
-                        onClick={() => setOpenRowId(isOpen ? null : r.id)}
-                      >
-                        <td style={{ padding: '7px 10px' }}>
-                          <span style={{ fontWeight: 600, color: '#7a4e1e' }}>{TAB_LABEL[r.tab] || r.tab}</span>
-                        </td>
-                        <td style={{ padding: '7px 10px' }}>{r.batch_no || v.batch_no || '—'}</td>
-                        <td style={{ padding: '7px 10px' }}>{v.date ? formatDate(v.date) : (r.date ? formatDate(r.date) : '—')}</td>
-                        <td style={{ padding: '7px 10px' }}>{gradeOrMaterial}</td>
-                        <td style={{ padding: '7px 10px' }}>{v.tested_by || '—'}</td>
-                        <td style={{ padding: '7px 10px', whiteSpace: 'nowrap' }}>{displayTime ? stamp12hr(displayTime) : '—'}</td>
-                        <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? '#c0392b' : '#555', fontWeight: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? 600 : 400 }}>
-                          {remainingMs !== null ? formatRemaining(remainingMs) : '—'}
-                        </td>
-                        <td style={{ padding: '7px 10px' }}>
-                          {isSaved
-                            ? <span style={{ color: '#2a7a2a', fontWeight: 600 }}>✅ Saved</span>
-                            : <span style={{ color: '#b85c00', fontWeight: 600 }}>✏️ In Progress</span>}
-                          <span style={{ marginLeft: 8, color: '#999', fontSize: 11 }}>{isOpen ? '▲' : '▼'}</span>
-                        </td>
-                      </tr>
-                      {isOpen && (
-                        <tr key={`${r.id}_detail`} style={{ borderBottom: '2px solid #d4b483' }}>
-                          <td colSpan={8} style={{ padding: '0 0 12px 0', background: '#fdf8f0' }}>
-                            <div style={{ padding: '12px 16px', borderTop: '1px solid #ede5d0' }}>
-                              <div style={{ fontSize: 12, color: '#888', marginBottom: 8 }}>
-                                {isSaved ? '✅ Saved record' : '✏️ Live — updates as operator types'}
-                                {' · Last update: '}{displayTime ? stamp12hr(displayTime) : '—'}
-                              </div>
-                              <QcRecordView record={{
-                                id:         r.id,
-                                tab:        r.tab,
-                                tested_by:  v.tested_by || null,
-                                values:     v,
-                                created_at: r.saved_at || r.updated_at,
-                              }} />
-                            </div>
-                          </td>
-                        </tr>
-                      )}
-                    </>
+                    <tr
+                      key={r.id}
+                      style={{ borderBottom: '1px solid #ede5d0', background: isSaved ? '#fff' : '#fffbf2', cursor: 'pointer' }}
+                      onClick={() => setModalQcId(r.id)}
+                    >
+                      <td style={{ padding: '7px 10px' }}>
+                        <span style={{ fontWeight: 600, color: '#7a4e1e' }}>{TAB_LABEL[r.tab] || r.tab}</span>
+                      </td>
+                      <td style={{ padding: '7px 10px' }}>{r.batch_no || v.batch_no || '—'}</td>
+                      <td style={{ padding: '7px 10px' }}>{v.date ? formatDate(v.date) : (r.date ? formatDate(r.date) : '—')}</td>
+                      <td style={{ padding: '7px 10px' }}>{gradeOrMaterial}</td>
+                      <td style={{ padding: '7px 10px' }}>{v.tested_by || '—'}</td>
+                      <td style={{ padding: '7px 10px', whiteSpace: 'nowrap' }}>{displayTime ? stamp12hr(displayTime) : '—'}</td>
+                      <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? '#c0392b' : '#555', fontWeight: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? 600 : 400 }}>
+                        {remainingMs !== null ? formatRemaining(remainingMs) : '—'}
+                      </td>
+                      <td style={{ padding: '7px 10px' }}>
+                        {isSaved
+                          ? <span style={{ color: '#2a7a2a', fontWeight: 600 }}>✅ Saved</span>
+                          : <span style={{ color: '#b85c00', fontWeight: 600 }}>✏️ In Progress</span>}
+                      </td>
+                    </tr>
                   )
                 })}
               </tbody>
@@ -1077,6 +1055,95 @@ export default function ProductionActivity() {
                     {isSaved ? 'No hourly data available.' : 'Data is being entered. Save the record to view the full hourly table.'}
                   </div>
                 )}
+              </div>
+            </div>
+          </div>
+        )
+      })()}
+
+      {/* ── QC Detail Modal ── */}
+      {modalQcId && (() => {
+        const r = qcSorted.find(row => row.id === modalQcId)
+        if (!r) return null
+        const v = r.values || {}
+        const updatedAt = r.updated_at ? new Date(r.updated_at) : null
+        const savedAt = r.saved_at ? new Date(r.saved_at) : null
+        const displayTime = r.saved ? savedAt : updatedAt
+        const isSaved = !!r.saved
+        const tabLabel = TAB_LABEL[r.tab] || r.tab
+        const gradeOrMaterial = r.tab === 'fg'
+          ? gradeLabel(v.grade || r.grade)
+          : r.tab === 'rm'
+          ? (v.material || v.selected || '—')
+          : '—'
+        
+        return (
+          <div style={{
+            position: 'fixed',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            background: 'rgba(0, 0, 0, 0.5)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 999,
+            padding: '20px'
+          }}>
+            <div style={{
+              background: '#fff',
+              borderRadius: '12px',
+              width: '95%',
+              maxWidth: '1400px',
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              boxShadow: '0 10px 40px rgba(0, 0, 0, 0.3)'
+            }}>
+              {/* Modal Header */}
+              <div style={{
+                padding: '16px 20px',
+                borderBottom: '1px solid #e0dbd4',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexShrink: 0
+              }}>
+                <div>
+                  <div style={{ fontSize: '16px', fontWeight: '700', color: '#2d2d2d' }}>
+                    {tabLabel} — {gradeOrMaterial}
+                  </div>
+                  <div style={{ fontSize: '12px', color: '#888', marginTop: '4px' }}>
+                    {isSaved ? '✅ Saved Record' : '✏️ Live — Still Being Filled'}
+                    {' · Last Update: '}{displayTime ? stamp12hr(displayTime) : '—'}
+                    {' · Tested By: '}{v.tested_by || '—'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalQcId(null)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    fontSize: '24px',
+                    cursor: 'pointer',
+                    color: '#999'
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Modal Content */}
+              <div style={{ flex: 1, overflow: 'auto', padding: '16px' }}>
+                <QcRecordView record={{
+                  id:         r.id,
+                  tab:        r.tab,
+                  tested_by:  v.tested_by || null,
+                  values:     v,
+                  created_at: r.saved_at || r.updated_at,
+                }} />
               </div>
             </div>
           </div>
