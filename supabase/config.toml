@@ -17,3 +17,6 @@ verify_jwt = false
 
 [functions.sheets-sync-ack]
 verify_jwt = false
+
+[functions.send-dryer-email]
+verify_jwt = true
