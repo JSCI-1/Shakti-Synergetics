@@ -2734,8 +2734,7 @@ export default function QualityCheck({ user }) {
       supabase.from('qc_live_draft')
         .delete()
         .eq('uid', uid).eq('tab', tab)
-        .eq('batch_no', prevBatch).eq('date', prevDate).eq('dryer', prevDryer)
-        .eq('saved', false)
+        .eq('batch_no', prevBatch).eq('date', prevDate)
         .then(({ error }) => { if (error) console.warn('[QC Live] stale delete failed:', error.message) })
     }
     livePrevKeyRef.current[tab] = key
@@ -2770,11 +2769,11 @@ export default function QualityCheck({ user }) {
           tab,
           batch_no: batchNo,
           date:     date_,
-          dryer:    dryer_,
           grade:    tab === 'fg' ? String(values.grade || '').trim() : '',
+          material: tab === 'rm' ? String(values.material || '').trim() : '',
+          product:  tab === 'fg' ? String(values.product || '').trim() : '',
           values,
-          saved:    false,
-        }, { onConflict: 'uid,tab,batch_no,date,dryer' })
+        }, { onConflict: 'uid,tab,batch_no,date' })
           .then(({ error }) => {
             if (error) {
               liveSigRef.current[key] = ''   // allow retry
@@ -2800,13 +2799,12 @@ export default function QualityCheck({ user }) {
       tab,
       batch_no: batchNo,
       date:     date_,
-      dryer:    dryer_,
       grade:    tab === 'fg' ? String(values.grade || '').trim() : '',
+      material: tab === 'rm' ? String(values.material || '').trim() : '',
+      product:  tab === 'fg' ? String(values.product || '').trim() : '',
       values:   row.values,
-      saved:    true,
       saved_at: nowIso,
-      updated_at: nowIso,
-    }, { onConflict: 'uid,tab,batch_no,date,dryer' })
+    }, { onConflict: 'uid,tab,batch_no,date' })
       .then(({ error }) => { if (error) console.warn('[QC Live] mark-saved failed:', error.message) })
   }
 
@@ -2814,8 +2812,7 @@ export default function QualityCheck({ user }) {
     if (!supabaseReady || !supabase || !uid) return
     const batchNo = tab === 'rm' ? (rmDraft?.batchNo || '') : tab === 'ip' ? (ipDraft?.batchNo || '') : (fgBatchNo || '')
     const date_   = tab === 'rm' ? (rmDraft?.date   || '') : tab === 'ip' ? (ipDraft?.date   || '') : (date || '')
-    const dryer_  = tab === 'fg' ? String(fgDryer || '').trim() : ''
-    const key = liveKey(tab, batchNo, date_, dryer_)
+    const key = liveKey(tab, batchNo, date_, '')
     liveSigRef.current[key] = ''
     delete liveAlreadySavedRef.current[key]
     delete livePrevKeyRef.current[tab]   // reset so next entry starts fresh
@@ -2823,8 +2820,7 @@ export default function QualityCheck({ user }) {
     supabase.from('qc_live_draft')
       .delete()
       .eq('uid', uid).eq('tab', tab)
-      .eq('batch_no', batchNo).eq('date', date_).eq('dryer', dryer_)
-      .eq('saved', false)
+      .eq('batch_no', batchNo).eq('date', date_)
       .then(({ error }) => { if (error) console.warn('[QC Live] discard failed:', error.message) })
   }
 
