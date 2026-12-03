@@ -915,6 +915,22 @@ export default function QualityCheck({ user }) {
     const curG  = cur[grade] || []
     return { ...p, suspLogByGrade: { ...cur, [grade]: curG.filter((_, i) => i !== idx) } }
   })
+
+  // ── Suspensibility → analysis-table Observation cell ────────────────────────
+  // The grade's parameter table has one Suspensibility row (type 'calc',
+  // sourceResult 'fg_susp'). Its Observation cell is BOTH auto-filled from the
+  // LATEST recorded suspensibility reading AND manually editable: manual entry
+  // and the auto-fill write the SAME key (the row's uplValues id), so a manual
+  // edit always overrides the auto value and the next Record overwrites it
+  // again. suspAutoObserved (below, after the result states) is the auto
+  // fallback chain: latest recorded log entry → live formula-card result.
+  const suspTableRowId = (() => {
+    const rows = (uplGrade === 'export' || uplGrade === 'omri')
+      ? (UPL_GRADES[uplGrade] || [])
+      : ((TABLE_GRADES[fgGrade] || {}).rows || [])
+    const r = rows.find(x => x && x.type === 'calc' && x.sourceResult === 'fg_susp')
+    return r ? r.id : null
+  })()
   // ── Wet/Dry Sieve Sample Time + Bag No. for PLAIN formula-card grades ───────
   // For UPL Export/OMRI, Wet/Dry Sieve use the Record-flow (per-reading sample
   // time/bag no. live inside each log entry). For every OTHER grade the sieve
@@ -1052,6 +1068,24 @@ export default function QualityCheck({ user }) {
   // Latest computed Bulk Density result (fg_bulk formula card). Captured so the
   // Sanaca Dubai table can mirror it into its read-only Observation column.
   const [fgBulkResult, setFgBulkResult] = useState(null)
+
+  // ── Suspensibility analysis-table Observation (auto + manual) ────────────────
+  // Auto fallback chain for the Suspensibility row of the parameter table:
+  // LATEST recorded reading (log) → live formula-card result. The manual
+  // override is stored under the row's uplValues id (see suspTableRowId above);
+  // both auto and manual write that same key, manual winning until the next
+  // Record overwrites it. `values[suspTableRowId]` re-shows the value saved in
+  // a previous record when the batch is reopened (restore merges saved table
+  // row ids into the values bucket).
+  const suspAutoObserved = (() => {
+    if (suspLog.length > 0) return String(suspLog[suspLog.length - 1].result)
+    return (suspResult !== null && suspResult !== undefined && String(suspResult).trim() !== '')
+      ? String(suspResult)
+      : ''
+  })()
+  const suspTableObserved = suspTableRowId
+    ? ((uplValues[suspTableRowId] ?? '') || (values[suspTableRowId] ?? '') || suspAutoObserved)
+    : ''
 
   // ── Live push to Production → Activity (qc_activity_draft) ──────────
   // Upserts the current Finished Goods snapshot keyed on
@@ -2229,7 +2263,7 @@ export default function QualityCheck({ user }) {
         const injected = { ...uplValues }
         rows.filter(r => r.type === 'calc').forEach(r => {
           const v = r.sourceResult === 'fg_sulphur' ? fgSulphurResult
-            : r.sourceResult === 'fg_susp' ? suspResult
+            : r.sourceResult === 'fg_susp' ? suspTableObserved
             : r.sourceResult === 'fg_bulk' ? fgBulkResult
             : r.sourceResult === 'fg_wetSieve' ? (sieveResult['fg_wetSieve'] ?? null)
             : null
@@ -2557,11 +2591,16 @@ export default function QualityCheck({ user }) {
         fg_susp_sample_time: suspSampleTime || null,
         fg_susp_bag_no: suspBagNo || null,
         fg_susp_log: suspLog,
-        // fg_susp: use the last recorded reading's result if the log has entries,
-        // otherwise fall back to the live computed result (old single-reading path).
-        ...(suspLog.length > 0 ? {
-          fg_susp: String(suspLog[suspLog.length - 1].result),
-        } : {}),
+        // fg_susp: the effective Suspensibility Observation shown in the
+        // analysis-table row (manual override if present, else the latest
+        // recorded reading's result). Falls back to the old single-reading path
+        // (latest log entry, or nothing → the live card result) when no table
+        // row resolved, so backward-compatible summary readers keep working.
+        ...(suspTableObserved !== ''
+          ? { fg_susp: suspTableObserved }
+          : (suspLog.length > 0 ? {
+              fg_susp: String(suspLog[suspLog.length - 1].result),
+            } : {})),
         // Plain-card Wet/Dry Sieve Sample Time + Bag No. for the active grade
         // (non export/omri grades, where the sieve tests are plain formula cards
         // with no per-reading Record log). Saved per test so they restore on
@@ -2633,7 +2672,9 @@ export default function QualityCheck({ user }) {
           dryer:         fgDryer || null,
           tested_by:     testedBy || null,
           brand:         fgBrand || null,
-          fg_susp:       suspLog.length > 0 ? String(suspLog[suspLog.length - 1].result) : '',
+          fg_susp:       suspTableObserved !== ''
+            ? suspTableObserved
+            : (suspLog.length > 0 ? String(suspLog[suspLog.length - 1].result) : ''),
           fg_susp_sample_time: suspSampleTime || null,
           fg_susp_bag_no:      suspBagNo || null,
           fg_susp_log:         suspLog,
@@ -3305,9 +3346,12 @@ export default function QualityCheck({ user }) {
 
     // Resolve a 'calc' table row's read-only Observation from the matching live
     // formula-card result. Supports the Sulphur and Suspensibility cards.
+    // Suspensibility is special: its Observation cell is auto-filled from the
+    // latest recorded reading AND manually editable, so it resolves through
+    // suspTableObserved (manual override → latest recorded → live card result).
     const calcRowObserved = (sourceResult) => {
       const v = sourceResult === 'fg_sulphur' ? fgSulphurResult
-        : sourceResult === 'fg_susp' ? suspResult
+        : sourceResult === 'fg_susp' ? suspTableObserved
         : sourceResult === 'fg_bulk' ? fgBulkResult
         : sourceResult === 'fg_wetSieve' ? (sieveResult['fg_wetSieve'] ?? '')
         : null
@@ -3623,6 +3667,13 @@ export default function QualityCheck({ user }) {
                 isoTime: nowIso,
               }
               addSuspEntry(entry)
+              // AUTO-FILL: push the recorded result into the analysis table's
+              // Suspensibility Observation cell. Manual edits write the same
+              // uplValues key, so typing after a Record simply overrides this
+              // value, and the next Record overwrites the manual edit again.
+              if (suspTableRowId) {
+                setUplValues(p => ({ ...p, [suspTableRowId]: entry.result }))
+              }
               // Clear the formula card inputs and sample meta, but keep
               // suspResult as the last recorded value so the Pass/Fail field
               // below always reflects the latest reading.
@@ -3683,7 +3734,18 @@ export default function QualityCheck({ user }) {
                                 <td>{e.time}</td>
                                 <td>
                                   <button type="button" className="qc-sieve-log-del"
-                                    title="Remove" onClick={() => removeSuspEntry(idx)}>×</button>
+                                    title="Remove" onClick={() => {
+                                      removeSuspEntry(idx)
+                                      // Keep the analysis-table Observation cell in
+                                      // sync with the removal: re-fill from the
+                                      // new last entry, or fall back to the live
+                                      // card result (blank if the log is empty).
+                                      const rest = suspLog.filter((_, i) => i !== idx)
+                                      if (suspTableRowId) {
+                                        setUplValues(p => ({ ...p, [suspTableRowId]: rest.length ? String(rest[rest.length - 1].result) : '' }))
+                                      }
+                                      if (rest.length === 0) setSuspResult(null)
+                                    }}>×</button>
                                 </td>
                               </tr>
                             ))}
@@ -3945,7 +4007,21 @@ export default function QualityCheck({ user }) {
                             <td>{row.parameter}{row.unit ? ` (${row.unit})` : ''}</td>
                             <td>{row.specDisplay}</td>
                             <td>
-                              {row.type === 'calc' ? (
+                              {row.type === 'calc' && row.sourceResult === 'fg_susp' ? (
+                                // Suspensibility — auto AND manual entry: auto-
+                                // filled from the latest recorded reading, and
+                                // manually editable (manual overrides auto).
+                                <input
+                                  type="text"
+                                  inputMode="text"
+                                  pattern="-?[0-9]*\.?[0-9]*"
+                                  className={`qc-upl-input${status === 'PASS' ? ' qc-upl-input-pass' : status === 'FAIL' ? ' qc-upl-input-fail' : ''}`}
+                                  placeholder="—"
+                                  value={val}
+                                  data-upl-id={row.id}
+                                  onChange={e => setUplValues(p => ({ ...p, [row.id]: e.target.value }))}
+                                />
+                              ) : row.type === 'calc' ? (
                                 <input
                                   type="text"
                                   readOnly
@@ -4034,7 +4110,23 @@ export default function QualityCheck({ user }) {
                             <td>{row.parameter}{row.unit ? ` (${row.unit})` : ''}</td>
                             <td>{row.specDisplay}</td>
                             <td>
-                              {row.type === 'calc' ? (
+                              {row.type === 'calc' && row.sourceResult === 'fg_susp' ? (
+                                // Suspensibility — auto AND manual Observation.
+                                // Auto-filled from the latest recorded reading;
+                                // typing here overrides it (same key, see
+                                // suspTableObserved). Result column derives
+                                // Pass/Fail from the row rule (min 80.0).
+                                <input
+                                  type="text"
+                                  inputMode="text"
+                                  pattern="-?[0-9]*\.?[0-9]*"
+                                  className={`qc-upl-input${status === 'PASS' ? ' qc-upl-input-pass' : status === 'FAIL' ? ' qc-upl-input-fail' : ''}`}
+                                  placeholder="—"
+                                  value={observed}
+                                  data-upl-id={row.id}
+                                  onChange={e => setUplValues(p => ({ ...p, [row.id]: e.target.value }))}
+                                />
+                              ) : row.type === 'calc' ? (
                                 // Read-only observation sourced from the live
                                 // formula card. data-upl-id so Print/Download and
                                 // the save snapshot capture the computed value.
