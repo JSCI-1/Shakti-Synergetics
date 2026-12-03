@@ -1083,8 +1083,13 @@ export default function QualityCheck({ user }) {
       ? String(suspResult)
       : ''
   })()
+  // Use ?? (not ||) so an empty string from a manual clear is respected and
+  // does NOT fall back to suspAutoObserved. Fall back to suspAutoObserved only
+  // when the key is genuinely absent (user has never touched the cell).
   const suspTableObserved = suspTableRowId
-    ? ((uplValues[suspTableRowId] ?? '') || (values[suspTableRowId] ?? '') || suspAutoObserved)
+    ? (suspTableRowId in uplValues
+        ? (uplValues[suspTableRowId] ?? '')
+        : ((values[suspTableRowId] ?? '') || suspAutoObserved))
     : ''
 
   // ── Live push to Production → Activity (qc_activity_draft) ──────────

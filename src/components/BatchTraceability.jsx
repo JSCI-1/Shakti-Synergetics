@@ -341,16 +341,43 @@ function rowHasEntries(r) {
 // A row with no usable stamp goes last. Equal stamps keep their order.
 function sortRowsByCreation(rows) {
   if (!Array.isArray(rows) || rows.length < 2) return rows
-  const key = r => {
+  // Primary sort: batch_no ascending (numeric). If batch numbers are equal or
+  // absent, fall back to created timestamp (chronological insertion order).
+  const batchKey = r => {
+    const n = Number(r && r.batch_no)
+    return Number.isFinite(n) ? n : Infinity
+  }
+  const createdKey = r => {
     const n = Number(r && (r.created != null ? r.created : r.id))
     return Number.isFinite(n) ? n : Infinity
   }
-  const sorted = rows.map((r, i) => ({ r, i, k: key(r) }))
-    .sort((x, y) => (x.k === y.k ? 0 : x.k < y.k ? -1 : 1) || (x.i - y.i))
+  const sorted = rows.map((r, i) => ({ r, i, bn: batchKey(r), ck: createdKey(r) }))
+    .sort((x, y) => (x.bn !== y.bn ? x.bn - y.bn : x.ck - y.ck) || (x.i - y.i))
     .map(x => x.r)
   return sorted.every((r, i) => r === rows[i]) ? rows : sorted
 }
-const sortBlobRows = b => (b && Array.isArray(b.rows)) ? { ...b, rows: sortRowsByCreation(b.rows) } : b
+function dedupRows(rows) {
+  if (!Array.isArray(rows) || rows.length < 2) return rows
+  const groups = new Map()
+  rows.forEach((r, i) => {
+    const key = String(r.batch_no ?? '').trim() || `__blank_${i}`
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(i)
+  })
+  const toRemove = new Set()
+  groups.forEach((indices) => {
+    if (indices.length <= 1) return
+    const filled = indices.filter(i => rowHasEntries(rows[i]))
+    const empty  = indices.filter(i => !rowHasEntries(rows[i]))
+    if (filled.length > 0) {
+      empty.forEach(i => toRemove.add(i))
+    } else {
+      empty.slice(1).forEach(i => toRemove.add(i))
+    }
+  })
+  return toRemove.size > 0 ? rows.filter((_, i) => !toRemove.has(i)) : rows
+}
+const sortBlobRows = b => (b && Array.isArray(b.rows)) ? { ...b, rows: sortRowsByCreation(dedupRows(b.rows)) } : b
 
 // yyyy-mm-dd → dd-mm-yyyy
 function fmtDmy(d) {
@@ -497,7 +524,32 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
       rowOfBatch.forEach((i, j) => {
         if (i === -1) newRows.push(emptyRow(sharedBatches[j].batch_no, sharedBatches[j].tank_type, String(sharedBatches[j].id ?? '')))
       })
-      return { ...prev, rows: newRows.length > 0 ? sortRowsByCreation(newRows) : [emptyRow()] }
+      // Deduplicate: for each batch_no that appears more than once, drop the
+      // empty duplicates and keep only the filled row(s). If all rows for a
+      // batch_no are empty, keep the first and drop the rest. This cleans up
+      // the extra rows created when a Process Job Card is recreated after data loss.
+      const deduped = (() => {
+        const groups = new Map()
+        newRows.forEach((r, i) => {
+          const key = String(r.batch_no ?? '').trim() || `__blank_${i}`
+          if (!groups.has(key)) groups.set(key, [])
+          groups.get(key).push(i)
+        })
+        const toRemove = new Set()
+        groups.forEach((indices) => {
+          if (indices.length <= 1) return
+          const filled = indices.filter(i => rowHasEntries(newRows[i]))
+          const empty  = indices.filter(i => !rowHasEntries(newRows[i]))
+          if (filled.length > 0) {
+            empty.forEach(i => toRemove.add(i))
+          } else {
+            empty.slice(1).forEach(i => toRemove.add(i))
+          }
+        })
+        return toRemove.size > 0 ? newRows.filter((_, i) => !toRemove.has(i)) : newRows
+      })()
+
+      return { ...prev, rows: deduped.length > 0 ? sortRowsByCreation(deduped) : [emptyRow()] }
     })
   }, [sharedBatches, sharedBatches.length, sharedBatchDate, form.date, savedInfo])  // eslint-disable-line react-hooks/exhaustive-deps
 
