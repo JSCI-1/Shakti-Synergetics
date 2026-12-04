@@ -720,7 +720,9 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
     if (!form.date) { setError('Select the date before saving.'); return }
     setSaving(true); setError(''); setSaved(false)
     const submittedDate = form.date
-    // Server-side re-check: another operator may have saved this date already.
+    
+    // Check if a record exists for this date
+    let existingRecord = null
     try {
       const { data: existing } = await supabase
         .from('batch_traceability')
@@ -729,19 +731,32 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
         .order('created_at', { ascending: false })
         .limit(1)
         .maybeSingle()
-      if (existing) {
-        setSaving(false)
-        setSavedInfo({ created_at: existing.created_at })
-        setError('The record for this date is already saved. It cannot be saved again.')
-        return
-      }
-    } catch { /* the insert below still runs; the note appears on the next check */ }
-    const { error: err } = await supabase.from('batch_traceability').insert([{
-      date: form.date || null, rows: form.rows,
-      total_hs1: form.total_hs1, total_hs2: form.total_hs2,
-      total_hs3: form.total_hs3, total_nm: form.total_nm,
-      checked_by: form.checked_by, approved_by: form.approved_by,
-    }])
+      existingRecord = existing
+    } catch { /* continue to save; error will be caught below */ }
+    
+    // If record exists, UPDATE it. Otherwise, INSERT new record.
+    let error = null
+    if (existingRecord) {
+      const { error: err } = await supabase
+        .from('batch_traceability')
+        .update({
+          rows: form.rows,
+          total_hs1: form.total_hs1, total_hs2: form.total_hs2,
+          total_hs3: form.total_hs3, total_nm: form.total_nm,
+          checked_by: form.checked_by, approved_by: form.approved_by,
+        })
+        .eq('id', existingRecord.id)
+      error = err
+    } else {
+      const { error: err } = await supabase.from('batch_traceability').insert([{
+        date: form.date || null, rows: form.rows,
+        total_hs1: form.total_hs1, total_hs2: form.total_hs2,
+        total_hs3: form.total_hs3, total_nm: form.total_nm,
+        checked_by: form.checked_by, approved_by: form.approved_by,
+      }])
+      error = err
+    }
+    const err = error
     setSaving(false)
     if (err) setError(err.message)
     else {

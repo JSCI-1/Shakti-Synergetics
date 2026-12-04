@@ -53,11 +53,10 @@ BEFORE INSERT OR UPDATE ON batch_traceability
 FOR EACH ROW
 EXECUTE FUNCTION batch_traceability_inject_timestamps_fn();
 
--- ── UNIQUE CONSTRAINT: One record per date ──
--- Ensures only one save can happen per date (enforced by application logic).
--- If another save is attempted, database will reject it.
-ALTER TABLE batch_traceability
-ADD CONSTRAINT unique_batch_traceability_date UNIQUE (date);
+-- ── NO UNIQUE CONSTRAINT ──
+-- Allows multiple saves per date (operators can fill in past data anytime).
+-- Application logic handles: check if record exists for date, then UPDATE instead of INSERT.
+-- This enables late data entry (e.g., yesterday's data entered today alongside today's data).
 
 -- ── COMMENT: Document the fix ──
 COMMENT ON TABLE batch_traceability IS
