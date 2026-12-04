@@ -623,39 +623,7 @@ export default function DryerRecords() {
     setLoading(true)
     setError('')
     try {
-      const recordMap = new Map()
-      
-      // Fetch in-progress records from dryer_hourly_draft (most recent by date/dryer)
-      const draftRes = await supabase
-        .from('dryer_hourly_draft')
-        .select('dryer_type, log_date, operator, last_saved_at')
-        .order('log_date', { ascending: false })
-      
-      if (draftRes.data && Array.isArray(draftRes.data)) {
-        const byKey = new Map()
-        draftRes.data.forEach(d => {
-          if (!d.dryer_type || !d.log_date) return
-          const key = `${d.dryer_type}|${d.log_date}`
-          if (!byKey.has(key)) {
-            byKey.set(key, {
-              id: `draft_${d.dryer_type}_${d.log_date}`,
-              created_at: d.last_saved_at,
-              dryer_type: d.dryer_type,
-              date: d.log_date,
-              operator: d.operator || '',
-              incharge: '',
-              batch_no: '',
-              total_production: null,
-              log_rows: [],
-              status: 'in_progress',
-              __sortKey: 0,  // In progress comes first
-            })
-          }
-        })
-        byKey.forEach(r => recordMap.set(`${r.dryer_type}|${r.date}`, r))
-      }
-      
-      // Fetch saved records from dryer_logs
+      // DryerRecords shows ONLY saved records from dryer_logs (no live drafts)
       const { data, error: err } = await supabase
         .from('dryer_logs')
         .select('id, created_at, dryer_type, date, operator, incharge, batch_no, total_production, fine_powder_bags, fine_powder_qty, fine_powder, crust_papadi_bags, crust_papadi_qty, crust_papadi, startup_bags, startup_qty, startup, packed_production_bags, packed_production_qty, packed_production, startup_25_bags, startup_25_qty, startup_25, startup_50_bags, startup_50_qty, startup_50, packed_production_25_bags, packed_production_25_qty, packed_production_25, packed_production_50_bags, packed_production_50_qty, packed_production_50, id_blower_dp, id_blower_mr, fd_blower_dp, fd_blower_mr, chamber_dp, chamber_mr, fbd_pct_dp, fbd_pct_mr, calibration_due, calibration_sensors, log_rows')
@@ -663,29 +631,11 @@ export default function DryerRecords() {
         .limit(500)
       if (err) throw err
       
-      // Add saved records (only if not already in progress)
       if (data && Array.isArray(data)) {
-        data.forEach(r => {
-          const key = `${r.dryer_type}|${r.date}`
-          if (!recordMap.has(key)) {
-            recordMap.set(key, {
-              ...r,
-              status: 'saved',
-              __sortKey: 1,  // Saved comes after in progress
-            })
-          }
-        })
+        setRecords(data)
+      } else {
+        setRecords([])
       }
-      
-      // Convert to array and sort: in-progress first, then by created_at desc
-      const sorted = Array.from(recordMap.values()).sort((a, b) => {
-        if (a.__sortKey !== b.__sortKey) return a.__sortKey - b.__sortKey
-        const ta = a.created_at ? new Date(a.created_at).getTime() : 0
-        const tb = b.created_at ? new Date(b.created_at).getTime() : 0
-        return tb - ta  // most recent first within each status
-      })
-      
-      setRecords(sorted)
     } catch (e) {
       setError(e.message || 'Failed to load records.')
     } finally {
