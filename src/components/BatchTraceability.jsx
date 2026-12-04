@@ -606,6 +606,17 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
     })
   }, [totals.hs1, totals.hs2, totals.hs3, totals.nm])  // eslint-disable-line react-hooks/exhaustive-deps
 
+  // ── Display clean rows (deduplicated) in table ──
+  // Operator sees only one row per batch_no (most recent if duplicates exist)
+  // This prevents confusion about duplicates and mismatched data
+  // Internal form.rows keeps all entries for editing/syncing
+  const displayRows = dedupRows(form.rows)
+  const displayRowToFormIndex = new Map()  // Map display index to actual form.rows index
+  displayRows.forEach((dispRow, dispIdx) => {
+    const formIdx = form.rows.findIndex(r => r.id === dispRow.id)
+    if (formIdx !== -1) displayRowToFormIndex.set(dispIdx, formIdx)
+  })
+
   // ── Shared draft: other Batch Operators see the times/tanks entered ──
   // Keyed by the record date; deleted when the record is saved. Totals are
   // derived from the rows, so they are not shared.
@@ -882,35 +893,38 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
               </tr>
             </thead>
             <tbody>
-              {form.rows.map((row, ri) => (
-                <tr key={row.id} className={ri % 2 === 0 ? '' : 'bt-tr-alt'}>
-                  <td className="bt-td-sticky bt-td-batch">
-                    <input className="bt-input-cell" readOnly={readOnly}
-                      placeholder="Batch No. / बैच नं."
-                      value={row.batch_no}
-                      onChange={e => setRow(ri, 'batch_no', e.target.value)} />
-                  </td>
-                  {SC({ row, field: 'charge_tank', ri, options: CHARGE_TANKS })}
-                  {TC({ row, field: 'charge_start', ri })}
-                  {TC({ row, field: 'charge_stop', ri })}
-                  {SC({ row, field: 'hs_tank', ri, options: HS_TANKS })}
-                  {TC({ row, field: 'hs_start', ri })}
-                  {TC({ row, field: 'hs_stop', ri })}
-                  {SC({ row, field: 'lst_tank', ri, options: LST_TANKS })}
-                  {TC({ row, field: 'lst_start', ri })}
-                  {TC({ row, field: 'lst_stop', ri })}
-                  {TC({ row, field: 's1_start', ri })}
-                  {TC({ row, field: 's1_stop', ri })}
-                  {TC({ row, field: 's2_start', ri })}
-                  {TC({ row, field: 's2_stop', ri })}
-                  {SC({ row, field: 'finish_tank', ri, options: FST_TANKS })}
-                  <td className="bt-td-del">
-                    {!readOnly && form.rows.length > 1 && (
-                      <button type="button" className="bt-del-btn" onClick={() => removeRow(ri)}>✕</button>
-                    )}
-                  </td>
-                </tr>
-              ))}
+              {displayRows.map((row, dispIdx) => {
+                const formIdx = displayRowToFormIndex.get(dispIdx)
+                return (
+                  <tr key={row.id} className={dispIdx % 2 === 0 ? '' : 'bt-tr-alt'}>
+                    <td className="bt-td-sticky bt-td-batch">
+                      <input className="bt-input-cell" readOnly={readOnly}
+                        placeholder="Batch No. / बैच नं."
+                        value={row.batch_no}
+                        onChange={e => formIdx !== undefined && setRow(formIdx, 'batch_no', e.target.value)} />
+                    </td>
+                    {SC({ row, field: 'charge_tank', ri: formIdx, options: CHARGE_TANKS })}
+                    {TC({ row, field: 'charge_start', ri: formIdx })}
+                    {TC({ row, field: 'charge_stop', ri: formIdx })}
+                    {SC({ row, field: 'hs_tank', ri: formIdx, options: HS_TANKS })}
+                    {TC({ row, field: 'hs_start', ri: formIdx })}
+                    {TC({ row, field: 'hs_stop', ri: formIdx })}
+                    {SC({ row, field: 'lst_tank', ri: formIdx, options: LST_TANKS })}
+                    {TC({ row, field: 'lst_start', ri: formIdx })}
+                    {TC({ row, field: 'lst_stop', ri: formIdx })}
+                    {TC({ row, field: 's1_start', ri: formIdx })}
+                    {TC({ row, field: 's1_stop', ri: formIdx })}
+                    {TC({ row, field: 's2_start', ri: formIdx })}
+                    {TC({ row, field: 's2_stop', ri: formIdx })}
+                    {SC({ row, field: 'finish_tank', ri: formIdx, options: FST_TANKS })}
+                    <td className="bt-td-del">
+                      {!readOnly && displayRows.length > 1 && formIdx !== undefined && (
+                        <button type="button" className="bt-del-btn" onClick={() => removeRow(formIdx)}>✕</button>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -919,6 +933,11 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
           <button type="button" className="bt-add-btn" onClick={addRow} disabled={readOnly}>
             + Add Batch Row / <span style={{fontSize:'10px'}}>बैच पंक्ति जोड़ें</span>
           </button>
+          {form.rows.length > displayRows.length && (
+            <span style={{ marginLeft: '12px', fontSize: '12px', color: '#d9534f' }}>
+              ⚠ {form.rows.length - displayRows.length} duplicate batch(es) will be removed on save
+            </span>
+          )}
         </div>
 
         <div className="bt-total-section">
