@@ -44,9 +44,12 @@ const WIDTHS_STD  = [48, 36, 20, 20, 18, 18]       // standard 6-col
 const GRID_COLS   = WIDTHS_STD.length
 
 const COLOR = {
-  dark: 'FF1A1A1A', gold: 'FFF0C890', orange: 'FFB85C2C',
-  head: 'FFF5F0EA', soft: 'FFFDF8F4', group: 'FFFDF3EE',
-  headText: 'FF444444',
+  // Simple black and white only - no fancy colors
+  dark: 'FFFFFFFF',   // White background (was black)
+  head: 'FFFFFFFF',   // White background (was tan)
+  soft: 'FFFFFFFF',   // White background (was light tan)
+  group: 'FFFFFFFF',  // White background (was tan)
+  gold: 'FFFFFFFF', orange: 'FFFFFFFF', headText: 'FF000000',
 }
 
 const encT = new TextEncoder()
@@ -140,9 +143,9 @@ function buildSheet(ops: Op[], st: Styles, widths = WIDTHS_STD): string {
   for (const o of ops) {
     switch (o.op) {
       case 'banner': {
-        const s = st.get({ fill: COLOR.dark })
-        const f = st.get({ bold: true, size: 15, fill: COLOR.dark, h: 'left', indent: 1 })
-        spanRow(o.text, GCOLS, s, f, 30); break
+        const s = st.get({ border: 'thin' })
+        const f = st.get({ bold: true, size: 15, border: 'thin', h: 'left', indent: 1 })
+        spanRow(o.text, GCOLS, s, f, 25); break
       }
       case 'sub': {
         const s = st.get({ border: 'bottomMedium' })
@@ -152,16 +155,16 @@ function buildSheet(ops: Op[], st: Styles, widths = WIDTHS_STD): string {
       case 'blank': pushRow([], 10); break
       case 'info':
         for (const [k, val] of o.pairs) {
-          const a = st.get({ bold: true, fill: COLOR.head, border: 'thin', wrap: true, h: 'left', indent: 1 })
+          const a = st.get({ bold: true, border: 'thin', wrap: true, h: 'left', indent: 1 })
           const b = st.get({ border: 'thin', wrap: true, h: 'left', indent: 1 })
           const rowNo = r + 1
           pushRow([cellXml(`A${rowNo}`, k, a), cellXml(`B${rowNo}`, val, b)], rowHeight([k, val]))
         }
         break
       case 'title': {
-        const s = st.get({ fill: COLOR.soft, border: 'thin' })
-        const f = st.get({ bold: true, size: 12, fill: COLOR.soft, border: 'thin', h: 'left', indent: 1 })
-        spanRow(o.text, o.span ?? 4, s, f, 24); break
+        const s = st.get({ border: 'thin' })
+        const f = st.get({ bold: true, size: 12, border: 'thin', h: 'left', indent: 1 })
+        spanRow(o.text, o.span ?? 4, s, f, 22); break
       }
       case 'group': {
         const s = st.get({ fill: COLOR.group, border: 'thin' })
@@ -172,7 +175,7 @@ function buildSheet(ops: Op[], st: Styles, widths = WIDTHS_STD): string {
         const rowNo = r + 1
         const cells = o.cols.slice(0, GCOLS).map((c, i) =>
           cellXml(`${colLetter(i)}${rowNo}`, c, st.get({
-            bold: true, fill: COLOR.head, border: 'thin', wrap: true,
+            bold: true, border: 'thin', wrap: true,
             h: i < 2 ? 'left' : 'center', indent: i < 2 ? 1 : 0,
           })))
         pushRow(cells, rowHeight(o.cols)); break
