@@ -767,9 +767,7 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
       setSavedInfo({ created_at: new Date().toISOString() })
       
       // Trigger batch email for Batch Traceability
-      // Use deduplicated rows (same as UI) to avoid empty XLSX attachments
       try {
-        const emailRows = dedupRows(form.rows) // Ensure clean data in email
         const { error: emailErr } = await supabase.functions.invoke('send-batch-email', {
           body: {
             kind: 'traceability',
@@ -787,7 +785,7 @@ export default function BatchTraceability({ sharedBatches = [], sharedBatchDate 
               saved_at: new Date().toISOString(),
               checked_by: form.checked_by || '',
               approved_by: form.approved_by || '',
-              rows: emailRows,
+              rows: form.rows || [],
               totals: {
                 hs1: form.total_hs1 || '',
                 hs2: form.total_hs2 || '',

@@ -894,6 +894,39 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
       
       // Trigger batch email for Process Job Card
       try {
+        // Build ops array with batch data
+        const emailOps = [
+          { op: 'banner', text: 'Process Job Card Report' },
+          { op: 'blank' },
+          { op: 'info', pairs: [
+            ['Date', form.date || ''],
+            ['Operator', form.operator_name || ''],
+            ['Shift', autoShift() || ''],
+            ['Supervisor', form.supervisor || ''],
+            ['Manager', form.manager || ''],
+          ] },
+          { op: 'blank' },
+        ]
+        
+        // Add batch rows
+        batches.forEach((batch, idx) => {
+          if (batch && Array.isArray(batch.rows) && batch.rows.length > 0) {
+            emailOps.push({ op: 'title', text: `Batch ${idx + 1}: ${batch.batchNo || 'N/A'}`, span: 6 })
+            emailOps.push({ op: 'head', cols: ['Input Name', 'Origin', 'Batch No.', 'Qty (Kg)', 'Tank Type', 'Completed'] })
+            batch.rows.forEach(row => {
+              emailOps.push({ op: 'row', cols: [
+                row.inputName || '',
+                row.origin || '',
+                row.batchNo || '',
+                row.qty || '',
+                batch.tankType || '',
+                batch.completed ? 'Yes' : 'No',
+              ] })
+            })
+            emailOps.push({ op: 'blank' })
+          }
+        })
+        
         const { error: emailErr } = await supabase.functions.invoke('send-batch-email', {
           body: {
             kind: 'process',
@@ -906,7 +939,7 @@ export default function SlurrySection({ sharedBatches, setSharedBatches, setShar
               ['Shift', autoShift() || ''],
               ['Status', 'Saved'],
             ],
-            ops: [ { op: 'banner', text: 'Process Job Card Report' } ],
+            ops: emailOps,
           }
         })
         if (emailErr) console.error('Email trigger failed:', emailErr.message)
