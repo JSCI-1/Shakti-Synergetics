@@ -5,7 +5,10 @@ import {
   SHARED_FORMULAS,
 } from '../../data/qualityData.js'
 import { UPL_GRADES, TABLE_GRADES } from '../../data/uplData.js'
-import { evaluate } from '../../utils/qualityUtils.js'
+import {
+  evaluate,
+  calcMoisture, calcSulphur, calcSieve, calcBulkDensity, calcPurity, calcMeshSize, calcSuspensibility,
+} from '../../utils/qualityUtils.js'
 import { overallResult } from './OverallResult.jsx'
 import OverallResult from './OverallResult.jsx'
 // Shared QC styles (.qc-*) used by the read-only record view. MyRecords is
@@ -90,19 +93,71 @@ function flattenFormulaInputs(values) {
   const out = { ...values }
   const inputs = values.fg_formula_inputs
   if (inputs && typeof inputs === 'object') {
-    Object.entries(inputs).forEach(([formulaId, vars]) => {
-      if (vars && typeof vars === 'object') {
-        Object.entries(vars).forEach(([varKey, val]) => {
-          const flatKey = `${formulaId}__${varKey}`
-          // Only fill if the flat key isn't already present (older records may
-          // have both; prefer the flat key already in values)
-          if (out[flatKey] === undefined || out[flatKey] === null || out[flatKey] === '') {
-            out[flatKey] = val
+    // Check if this is the new per-grade structure: { [grade]: { [formulaId]: { [varKey]: val } } }
+    // or the legacy flat structure: { [formulaId]: { [varKey]: val } }
+    // Heuristic: if the first value is an object with formula-looking keys (not like 'normal' or 'export'),
+    // it's the legacy flat structure. Otherwise assume it's per-grade.
+    const firstKey = Object.keys(inputs)[0]
+    const firstValue = inputs[firstKey]
+    const isLegacy = firstKey && firstValue && typeof firstValue === 'object' && 
+                     // Legacy has keys like 'fg_sulphur', 'fg_bulk', etc (formula IDs)
+                     (firstKey.startsWith('fg_') || !['normal', 'export', 'omri', 'colour', 'adma', 'lohiya'].includes(firstKey))
+    
+    if (isLegacy) {
+      // Legacy flat structure: { [formulaId]: { [varKey]: val } }
+      Object.entries(inputs).forEach(([formulaId, vars]) => {
+        if (vars && typeof vars === 'object') {
+          Object.entries(vars).forEach(([varKey, val]) => {
+            const flatKey = `${formulaId}__${varKey}`
+            if (out[flatKey] === undefined || out[flatKey] === null || out[flatKey] === '') {
+              out[flatKey] = val
+            }
+          })
+        }
+      })
+    } else {
+      // New per-grade structure: { [grade]: { [formulaId]: { [varKey]: val } } }
+      Object.entries(inputs).forEach(([grade, formulasForGrade]) => {
+        if (formulasForGrade && typeof formulasForGrade === 'object') {
+          Object.entries(formulasForGrade).forEach(([formulaId, vars]) => {
+            if (vars && typeof vars === 'object') {
+              Object.entries(vars).forEach(([varKey, val]) => {
+                // Store with grade prefix so multiple grades can coexist
+                // e.g., fg_sulphur__N__normal and fg_sulphur__N__export
+                const flatKey = `${formulaId}__${varKey}__${grade}`
+                if (out[flatKey] === undefined || out[flatKey] === null || out[flatKey] === '') {
+                  out[flatKey] = val
+                }
+              })
+            }
+          })
+        }
+      })
+    }
+  }
+  
+  // Also flatten UPL parameter values: { [grade]: { [rowId]: val } }
+  const uplValues = values.fg_upl_values
+  if (uplValues && typeof uplValues === 'object') {
+    Object.entries(uplValues).forEach(([grade, rowValues]) => {
+      if (rowValues && typeof rowValues === 'object') {
+        Object.entries(rowValues).forEach(([rowId, val]) => {
+          if (val !== undefined && val !== null && val !== '') {
+            // Store the direct rowId so observed() can find it via row.id
+            if (out[rowId] === undefined || out[rowId] === null || out[rowId] === '') {
+              out[rowId] = val
+            }
+            // Also store with grade prefix for multi-grade tracking
+            const flatKey = `${rowId}__${grade}`
+            if (out[flatKey] === undefined || out[flatKey] === null || out[flatKey] === '') {
+              out[flatKey] = val
+            }
           }
         })
       }
     })
   }
+  
   return out
 }
 
@@ -754,6 +809,30 @@ function FgDetail({ rawValues }) {
     || (values?.product == null || values?.product === '' ? FINISHED_GOODS[0] : null)
   if (!product) return <div className="mr-msg">Unknown product</div>
 
+  // Determine which grades have data: check both legacy flat keys and new nested fg_formula_inputs + fg_upl_values
+  // Legacy: keys like fg_sulphur__N, fg_bulk__BR appear directly in values
+  // New: fg_formula_inputs is { [grade]: { [formulaId]: { [varKey]: val } } }
+  //      fg_upl_values is { [grade]: { [rowId]: val } }
+  const gradesWithData = new Set()
+  const fgFormulaInputs = rawValues?.fg_formula_inputs || {}
+  const fgUplValues = rawValues?.fg_upl_values || {}
+  
+  if (fgFormulaInputs && typeof fgFormulaInputs === 'object') {
+    Object.keys(fgFormulaInputs).forEach(gradeKey => {
+      if (fgFormulaInputs[gradeKey] && Object.keys(fgFormulaInputs[gradeKey]).length > 0) {
+        gradesWithData.add(gradeKey)
+      }
+    })
+  }
+  
+  if (fgUplValues && typeof fgUplValues === 'object') {
+    Object.keys(fgUplValues).forEach(gradeKey => {
+      if (fgUplValues[gradeKey] && Object.keys(fgUplValues[gradeKey]).length > 0) {
+        gradesWithData.add(gradeKey)
+      }
+    })
+  }
+
   const uplGrade   = values.grade || null
   const tableGrade = TABLE_GRADES[uplGrade || 'normal'] || null
   const isUpl      = uplGrade === 'export' || uplGrade === 'omri'
@@ -824,70 +903,175 @@ function FgDetail({ rawValues }) {
     <>
       <div className="qc-mat-title">{displayLabel}</div>
 
-      {product.tests
-        .filter(t => !hiddenCards.includes(t.id))
-        .map(test => {
-          if (test.type === 'moisture-readings') {
-            return <ReadonlyMoisture key={test.id} values={values} uplGrade={uplGrade} />
-          }
-          if (test.type === 'spec-single') {
-            // Resolve valueOverride: scan tableGrade and UPL rows for any row
-            // referencing this test as sourceKey, reading value by row.id first
-            // (direct DOM scrape key) then sourceKey as fallback.
-            let valueOverride
-            if (tableGrade) {
-              const tableRow = tableGrade.rows.find(r => r.sourceKey === test.id)
-              if (tableRow) {
-                const byId  = values[tableRow.id]
-                const bySrc = values[tableRow.sourceKey]
-                const v = (byId  !== undefined && byId  !== null && String(byId ).trim() !== '') ? byId
-                        : (bySrc !== undefined && bySrc !== null && String(bySrc).trim() !== '') ? bySrc
-                        : undefined
-                if (v !== undefined) valueOverride = String(v)
-              }
+      {/* Show data for each grade that has formula inputs or UPL values */}
+      {gradesWithData.size > 0 ? (
+        Array.from(gradesWithData).sort().map(gradeKey => {
+          // Get the grade's formula inputs and UPL values
+          const gradeInputs = fgFormulaInputs[gradeKey] || {}
+          const gradeUplVals = fgUplValues[gradeKey] || {}
+          const gradeValues = {}
+          
+          // Flatten this grade's formula inputs: { [formulaId]: { [varKey]: val } } → { formulaId__varKey: val }
+          Object.entries(gradeInputs).forEach(([formulaId, vars]) => {
+            if (vars && typeof vars === 'object') {
+              Object.entries(vars).forEach(([varKey, val]) => {
+                const flatKey = `${formulaId}__${varKey}`
+                const gradeFlatKey = `${formulaId}__${varKey}__${gradeKey}`
+                // Store both formats so ReadonlyFormulaCard finds it
+                if (val !== undefined && val !== null && val !== '') {
+                  gradeValues[flatKey] = val
+                  gradeValues[gradeFlatKey] = val
+                }
+              })
             }
-            if (!valueOverride && isUpl && UPL_GRADES[uplGrade]) {
-              const uplRow = UPL_GRADES[uplGrade].find(r => r.sourceKey === test.id)
-              if (uplRow) {
-                const byId  = values[uplRow.id]
-                const bySrc = values[uplRow.sourceKey]
-                const v = (byId  !== undefined && byId  !== null && String(byId ).trim() !== '') ? byId
-                        : (bySrc !== undefined && bySrc !== null && String(bySrc).trim() !== '') ? bySrc
-                        : undefined
-                if (v !== undefined) valueOverride = String(v)
-              }
+          })
+          
+          // Also add this grade's UPL values
+          Object.entries(gradeUplVals).forEach(([rowId, val]) => {
+            if (val !== undefined && val !== null && val !== '') {
+              const flatKey = `${rowId}__${gradeKey}`
+              gradeValues[rowId] = val  // Direct access
+              gradeValues[flatKey] = val  // Grade-prefixed access
             }
-            return <ReadonlySingleSpec key={test.id} test={test} values={values} valueOverride={valueOverride} />
-          }
-          if (test.type === 'spec-group') {
-            return (
-              <div key={test.id}>
-                <div className="qc-group-title">{test.name}</div>
-                <ReadonlySpecTable params={test.params} values={values} />
+          })
+          
+          // Also copy over the main values for reference
+          const gradeValuesWithContext = { ...values, ...gradeValues }
+          
+          return (
+            <div key={gradeKey} style={{ marginBottom: '2rem' }}>
+              <div style={{ fontSize: '0.9rem', fontWeight: 600, color: '#888', marginBottom: '0.5rem', textTransform: 'uppercase' }}>
+                Grade: {gradeLabel(gradeKey)}
               </div>
-            )
-          }
-          if (test.id === 'fg_wetSieve' || test.id === 'fg_drySieve') {
-            const nameOverride = tableGrade?.nameOverrides?.[test.id]
-            const formula = nameOverride ? { ...test, name: nameOverride } : test
-            // Only Export and OMRI use the Record log flow for sieves. Every
-            // other grade (Normal, Colour, all company-table grades) shows a
-            // plain formula card — same as the live QC form.
-            const usesLog = (uplGrade === 'export' && test.id === 'fg_wetSieve') ||
-                            (uplGrade === 'omri')
-            if (usesLog) return <ReadonlySieve key={test.id} formula={formula} values={values} />
-            return <ReadonlyFormulaCard key={test.id} formula={formula} values={values} />
-          }
-          if (test.id === 'fg_susp') {
-            return <ReadonlySuspLog key={test.id} values={values} />
-          }
-          if (test.calcFn) {
-            const nameOverride = tableGrade?.nameOverrides?.[test.id]
-            const formula = nameOverride ? { ...test, name: nameOverride } : test
-            return <ReadonlyFormulaCard key={test.id} formula={formula} values={values} />
-          }
-          return null
-        })}
+              
+              {product.tests
+                .filter(t => !hiddenCards.includes(t.id))
+                .map(test => {
+                  // Skip tests with no data for this grade
+                  const hasFormula = Object.keys(gradeInputs).some(fid => gradeInputs[fid] && Object.values(gradeInputs[fid]).some(v => v !== undefined && v !== null && v !== ''))
+                  if (!hasFormula) return null
+                  
+                  if (test.type === 'moisture-readings') {
+                    // Don't show moisture per-grade (it's a single value)
+                    return null
+                  }
+                  if (test.type === 'spec-single') {
+                    // Check if any formula in this grade has data
+                    const testHasData = gradeInputs[test.id] && Object.values(gradeInputs[test.id]).some(v => v !== undefined && v !== null && v !== '')
+                    if (!testHasData) return null
+                    return <ReadonlySingleSpec key={`${test.id}-${gradeKey}`} test={test} values={gradeValuesWithContext} />
+                  }
+                  if (test.type === 'spec-group') {
+                    // Check if any param in this grade has data
+                    const groupHasData = test.params.some(p => gradeInputs[p.id] && Object.values(gradeInputs[p.id]).some(v => v !== undefined && v !== null && v !== ''))
+                    if (!groupHasData) return null
+                    return (
+                      <div key={`${test.id}-${gradeKey}`}>
+                        <div className="qc-group-title">{test.name}</div>
+                        <ReadonlySpecTable params={test.params} values={gradeValuesWithContext} />
+                      </div>
+                    )
+                  }
+                  if (test.id === 'fg_wetSieve' || test.id === 'fg_drySieve') {
+                    // Skip per-grade (these are global)
+                    return null
+                  }
+                  if (test.id === 'fg_susp') {
+                    // Skip per-grade (this is global)
+                    return null
+                  }
+                  if (test.calcFn) {
+                    const testHasData = gradeInputs[test.id] && Object.values(gradeInputs[test.id]).some(v => v !== undefined && v !== null && v !== '')
+                    if (!testHasData) return null
+                    const nameOverride = tableGrade?.nameOverrides?.[test.id]
+                    const formula = nameOverride ? { ...test, name: nameOverride } : test
+                    return <ReadonlyFormulaCard key={`${test.id}-${gradeKey}`} formula={formula} values={gradeValuesWithContext} />
+                  }
+                  return null
+                })}
+            </div>
+          )
+        })
+      ) : (
+        // Fallback: show current grade data (for backward compatibility with old records)
+        product.tests
+          .filter(t => !hiddenCards.includes(t.id))
+          .map(test => {
+            if (test.type === 'moisture-readings') {
+              return <ReadonlyMoisture key={test.id} values={values} uplGrade={uplGrade} />
+            }
+            if (test.type === 'spec-single') {
+              let valueOverride
+              if (tableGrade) {
+                const tableRow = tableGrade.rows.find(r => r.sourceKey === test.id)
+                if (tableRow) {
+                  const byId  = values[tableRow.id]
+                  const bySrc = values[tableRow.sourceKey]
+                  const v = (byId  !== undefined && byId  !== null && String(byId ).trim() !== '') ? byId
+                          : (bySrc !== undefined && bySrc !== null && String(bySrc).trim() !== '') ? bySrc
+                          : undefined
+                  if (v !== undefined) valueOverride = String(v)
+                }
+              }
+              if (!valueOverride && isUpl && UPL_GRADES[uplGrade]) {
+                const uplRow = UPL_GRADES[uplGrade].find(r => r.sourceKey === test.id)
+                if (uplRow) {
+                  const byId  = values[uplRow.id]
+                  const bySrc = values[uplRow.sourceKey]
+                  const v = (byId  !== undefined && byId  !== null && String(byId ).trim() !== '') ? byId
+                          : (bySrc !== undefined && bySrc !== null && String(bySrc).trim() !== '') ? bySrc
+                          : undefined
+                  if (v !== undefined) valueOverride = String(v)
+                }
+              }
+              return <ReadonlySingleSpec key={test.id} test={test} values={values} valueOverride={valueOverride} />
+            }
+            if (test.type === 'spec-group') {
+              return (
+                <div key={test.id}>
+                  <div className="qc-group-title">{test.name}</div>
+                  <ReadonlySpecTable params={test.params} values={values} />
+                </div>
+              )
+            }
+            if (test.id === 'fg_wetSieve' || test.id === 'fg_drySieve') {
+              const nameOverride = tableGrade?.nameOverrides?.[test.id]
+              const formula = nameOverride ? { ...test, name: nameOverride } : test
+              const usesLog = (uplGrade === 'export' && test.id === 'fg_wetSieve') ||
+                              (uplGrade === 'omri')
+              if (usesLog) return <ReadonlySieve key={test.id} formula={formula} values={values} />
+              return <ReadonlyFormulaCard key={test.id} formula={formula} values={values} />
+            }
+            if (test.id === 'fg_susp') {
+              return <ReadonlySuspLog key={test.id} values={values} />
+            }
+            if (test.calcFn) {
+              const nameOverride = tableGrade?.nameOverrides?.[test.id]
+              const formula = nameOverride ? { ...test, name: nameOverride } : test
+              return <ReadonlyFormulaCard key={test.id} formula={formula} values={values} />
+            }
+            return null
+          })
+      )}
+
+      {/* Always show global results */}
+      {product.tests.filter(t => !hiddenCards.includes(t.id)).map(test => {
+        if (test.id === 'fg_moisture') {
+          return <ReadonlyMoisture key={test.id} values={values} uplGrade={uplGrade} />
+        }
+        if (test.id === 'fg_susp') {
+          return <ReadonlySuspLog key={test.id} values={values} />
+        }
+        if (test.id === 'fg_wetSieve' || test.id === 'fg_drySieve') {
+          const nameOverride = tableGrade?.nameOverrides?.[test.id]
+          const formula = nameOverride ? { ...test, name: nameOverride } : test
+          const usesLog = (uplGrade === 'export' && test.id === 'fg_wetSieve') ||
+                          (uplGrade === 'omri')
+          if (usesLog) return <ReadonlySieve key={test.id} formula={formula} values={values} />
+          return <ReadonlyFormulaCard key={test.id} formula={formula} values={values} />
+        }
+        return null
+      })}
 
       {/* UPL Parameters table (Export / OMRI) */}
       {isUpl && (
@@ -953,11 +1137,55 @@ function RecordDetail({ record, onBack }) {
 }
 
 // ─────────────────────────────────────────────────────────────
+// Compute IP formula results from stored inputs
+// Called each time a record is displayed, so results are always current.
+// ─────────────────────────────────────────────────────────────
+function enrichIpValuesWithResults(values) {
+  if (!values || typeof values !== 'object') return values
+  
+  const FN_MAP = {
+    calcMoisture, calcSulphur, calcSieve, calcBulkDensity, calcPurity, calcMeshSize, calcSuspensibility,
+  }
+  
+  const enriched = { ...values }
+  const allTests = [...(IN_PROCESS_PINNED || []).flatMap(item => item.tests || []),
+                     ...(IN_PROCESS || []).flatMap(section => section.tests || [])]
+  
+  allTests.forEach(test => {
+    if (!test.calcFn || !FN_MAP[test.calcFn]) return
+    
+    // Gather inputs from values (testId__varKey format)
+    const inputs = {}
+    if (test.variables && Array.isArray(test.variables)) {
+      test.variables.forEach(v => {
+        const key = `${test.id}__${v.key}`
+        if (values[key] !== undefined) inputs[v.key] = values[key]
+      })
+    }
+    
+    // Only compute if all inputs are filled
+    const allFilled = test.variables.every(v => inputs[v.key] !== '' && inputs[v.key] !== undefined)
+    if (allFilled) {
+      const fn = FN_MAP[test.calcFn]
+      const raw = fn(inputs)
+      const result = raw && typeof raw === 'object' ? raw.result : raw
+      if (result !== null && result !== undefined) {
+        enriched[test.id] = String(result)
+      }
+    }
+  })
+  
+  return enriched
+}
+
+// ─────────────────────────────────────────────────────────────
 // QcRecordView — the same read-only form as RecordDetail, without the "Back"
 // bar. Used by Production > Activity to show a record live (RM / IP / FG).
 // ─────────────────────────────────────────────────────────────
 export function QcRecordView({ record }) {
-  const { tab, values } = record
+  const { tab, values: rawValues } = record
+  // Enrich IP values with computed formula results
+  const values = tab === 'ip' ? enrichIpValuesWithResults(rawValues) : rawValues
   const matTitle = getMaterialLabel(record)
   return (
     <div className="mr-detail">

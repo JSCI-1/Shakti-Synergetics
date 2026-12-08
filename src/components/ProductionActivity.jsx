@@ -663,14 +663,15 @@ export default function ProductionActivity() {
         const d = new Date(); d.setDate(d.getDate() - 2)
         return d.toISOString().slice(0, 10)
       })()
+      console.log('[PA] Starting QC fetch with cutoffQc:', cutoffQc, 'qcDateCutoff:', qcDateCutoff)
 
       // Fetch unsaved live drafts
       const qcLiveRes = await supabase
         .from('qc_live_draft')
-        .select('id, uid, tab, batch_no, date, dryer, grade, values, saved, saved_at, updated_at')
+        .select('id, uid, tab, batch_no, date, grade, material, product, values, saved_at, updated_at')
         .or(`date.gte.${qcDateCutoff},updated_at.gte.${cutoffQc}`)
         .order('updated_at', { ascending: false })
-
+      
       // Fetch recently saved records (last 36h)
       const qcSavedRes = await supabase
         .from('quality_control_records')
@@ -678,16 +679,34 @@ export default function ProductionActivity() {
         .gte('created_at', cutoffQc)
         .order('created_at', { ascending: false })
 
-      if (!qcLiveRes.error || !qcSavedRes.error) {
+      console.log('[PA] QC fetch - live:', qcLiveRes.data?.length || 0, 'saved:', qcSavedRes.data?.length || 0)
+      
+      if (!qcLiveRes.error && !qcSavedRes.error) {
         const now = Date.now()
         
         // Convert live rows to standard format
         const liveRows = (qcLiveRes.data || []).filter(r => {
-          const refTime = r.saved ? (r.saved_at || r.updated_at) : r.updated_at
+          const refTime = r.updated_at
           if (!refTime) return false
           return now - new Date(refTime).getTime() < EXPIRY_MS
+        }).map(r => {
+          const values = r.values || {}
+          return {
+            id: r.id,
+            uid: r.uid,
+            tab: r.tab,
+            batch_no: r.batch_no || values.batch_no || '',
+            date: r.date || values.date || '',
+            dryer: r.product || values.dryer || '',  // FG dryer stored in product column
+            grade: r.grade || values.grade || '',
+            material: r.material || values.material || '',  // RM material
+            values: values,
+            saved: r.saved_at ? true : false,
+            saved_at: r.saved_at,
+            updated_at: r.updated_at,
+          }
         })
-
+        
         // Convert saved rows to standard format (map quality_control_records to qc_live_draft shape)
         const savedRows = (qcSavedRes.data || []).filter(r => {
           if (!r.created_at) return false
@@ -702,26 +721,49 @@ export default function ProductionActivity() {
             date: r.date,
             dryer: values.dryer || '',
             grade: values.grade || '',
-            values: { ...values, tested_by: r.tested_by || values.tested_by || '' },  // include tested_by in values
+            values: { ...values, tested_by: r.tested_by || values.tested_by || '' },
             saved: true,
             saved_at: r.created_at,
             updated_at: r.created_at,
           }
         })
+        
+        console.log('[PA] Rows:', { live: liveRows.length, saved: savedRows.length })
 
-        // Merge and deduplicate: per (tab, batch_no, date, dryer) keep ONE row.
-        // saved=true beats saved=false; among equals keep newest updated_at.
+        // Merge and deduplicate: use tab-specific keys
+        // Keep ALL unsaved (live) rows; deduplicate saved rows by key
         const dedupMap = new Map()
-        const allRows = [...liveRows, ...savedRows]
-        allRows.forEach(r => {
-          const key = `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}|${String(r.dryer||'').trim()}`
+        const finalRows = [...liveRows]  // Keep all unsaved rows
+        
+        // Deduplicate saved rows by tab-specific keys
+        savedRows.forEach(r => {
+          let key
+          if (r.tab === 'rm') {
+            key = `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}|${String(r.material||'').trim()}`
+          } else if (r.tab === 'ip') {
+            // IP key: tab | batch_no | date
+            key = `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}`
+          } else if (r.tab === 'fg') {
+            // FG key: tab | batch_no | date | grade | product | dryer
+            const vals = r.values || {}
+            key = `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}|${String(vals.grade||'').trim()}|${String(vals.product||'').trim()}|${String(r.dryer||'').trim()}`
+          } else {
+            key = `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}|${String(r.dryer||'').trim()}`
+          }
+          
           const ex = dedupMap.get(key)
-          if (!ex) { dedupMap.set(key, r); return }
-          if (r.saved && !ex.saved) { dedupMap.set(key, r); return }
-          if (!r.saved && ex.saved) return
-          if (new Date(r.updated_at) > new Date(ex.updated_at)) dedupMap.set(key, r)
+          if (!ex) {
+            dedupMap.set(key, r)
+            finalRows.push(r)
+          } else if (new Date(r.updated_at) > new Date(ex.updated_at)) {
+            const idx = finalRows.indexOf(ex)
+            if (idx >= 0) finalRows[idx] = r
+            dedupMap.set(key, r)
+          }
         })
-        setQcRows(Array.from(dedupMap.values()))
+        
+        console.log('[PA] Final:', finalRows.length, 'rows')
+        setQcRows(finalRows)
       }
     } catch (err) {
       console.error('QC fetch error:', err)

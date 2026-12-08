@@ -2843,7 +2843,7 @@ export default function QualityCheck({ user }) {
           material: tab === 'rm' ? String(values.material || '').trim() : '',
           product:  tab === 'fg' ? String(values.product || '').trim() : '',
           values,
-        }, { onConflict: 'uid,tab,batch_no,date' })
+        }, { onConflict: 'uid,tab,batch_no,date,material' })
           .then(({ error, data }) => {
             if (error) {
               liveSigRef.current[key] = ''
@@ -2877,7 +2877,7 @@ export default function QualityCheck({ user }) {
       product:  tab === 'fg' ? String(values.product || '').trim() : '',
       values:   row.values,
       saved_at: nowIso,
-    }, { onConflict: 'uid,tab,batch_no,date' })
+    }, { onConflict: 'uid,tab,batch_no,date,material' })
       .then(({ error }) => { if (error) console.warn('[Mark Saved] Error:', error.message) })
   }
 
