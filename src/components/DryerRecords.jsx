@@ -299,10 +299,10 @@ function ReadonlyLogTable({ record }) {
 
                   {/* Timestamp */}
                   <td className="dr-td-ts">
-                    {row.timestamp && typeof row.timestamp === 'string' && row.timestamp.trim()
-                      ? <span className="dr-ts-badge" style={{ whiteSpace: 'pre-line' }}>{row.timestamp}</span>
-                      : trail && typeof trail === 'string' && trail.trim()
+                    {trail && typeof trail === 'string' && trail.trim()
                       ? <span className="dr-ts-badge" style={{ whiteSpace: 'pre-line' }}>{trail}</span>
+                      : row.timestamp && typeof row.timestamp === 'string' && row.timestamp.trim()
+                      ? <span className="dr-ts-badge" style={{ whiteSpace: 'pre-line' }}>{row.timestamp}</span>
                       : <span className="dr-ts-empty">—</span>}
                   </td>
                 </tr>

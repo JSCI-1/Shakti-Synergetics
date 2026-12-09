@@ -392,10 +392,10 @@ function ActivityTable({ group }) {
 
                     {/* Timestamp */}
                     <td className="dr-td-ts">
-                      {row.timestamp && typeof row.timestamp === 'string' && row.timestamp.trim()
-                        ? <span className="dr-ts-badge" style={{ whiteSpace: 'pre-line' }}>{row.timestamp}</span>
-                        : trail && typeof trail === 'string' && trail.trim()
+                      {trail && typeof trail === 'string' && trail.trim()
                         ? <span className="dr-ts-badge" style={{ whiteSpace: 'pre-line' }}>{trail}</span>
+                        : row.timestamp && typeof row.timestamp === 'string' && row.timestamp.trim()
+                        ? <span className="dr-ts-badge" style={{ whiteSpace: 'pre-line' }}>{row.timestamp}</span>
                         : <span className="dr-ts-empty">—</span>}
                     </td>
                   </tr>
@@ -730,39 +730,65 @@ export default function ProductionActivity() {
         
         console.log('[PA] Rows:', { live: liveRows.length, saved: savedRows.length })
 
-        // Merge and deduplicate: use tab-specific keys
-        // Keep ALL unsaved (live) rows; deduplicate saved rows by key
+        // Merge and deduplicate both live AND saved rows by tab-specific keys.
+        // Multiple operators editing the same (batch_no, date, material) for RM
+        // should produce ONE row in Production Activity, not separate rows.
+        // The key determines uniqueness; keep the most recently updated version.
         const dedupMap = new Map()
-        const finalRows = [...liveRows]  // Keep all unsaved rows
+        const finalRows = []
         
-        // Deduplicate saved rows by tab-specific keys
-        savedRows.forEach(r => {
-          let key
+        // Helper to generate tab-specific dedup key
+        const makeKey = (r) => {
           if (r.tab === 'rm') {
-            key = `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}|${String(r.material||'').trim()}`
+            return `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}|${String(r.material||'').trim()}`
           } else if (r.tab === 'ip') {
-            // IP key: tab | batch_no | date
-            key = `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}`
+            return `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}`
           } else if (r.tab === 'fg') {
-            // FG key: tab | batch_no | date | grade | product | dryer
             const vals = r.values || {}
-            key = `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}|${String(vals.grade||'').trim()}|${String(vals.product||'').trim()}|${String(r.dryer||'').trim()}`
+            return `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}|${String(vals.grade||'').trim()}|${String(vals.product||'').trim()}|${String(r.dryer||'').trim()}`
           } else {
-            key = `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}|${String(r.dryer||'').trim()}`
+            return `${r.tab}|${String(r.batch_no||'').trim()}|${String(r.date||'').trim()}|${String(r.dryer||'').trim()}`
           }
+        }
+        
+        // Process both live and saved rows, deduplicating by key.
+        // Keep the most recently updated version.
+        const allRows = [...liveRows, ...savedRows]
+        
+        // Log first few rows for debugging
+        console.log('[PA] Sample live rows:', liveRows.slice(0, 3).map(r => ({
+          tab: r.tab,
+          batch_no: r.batch_no,
+          date: r.date,
+          material: r.material,
+          uid: r.uid,
+          key: makeKey(r)
+        })))
+        
+        allRows.forEach(r => {
+          const key = makeKey(r)
+          const existing = dedupMap.get(key)
           
-          const ex = dedupMap.get(key)
-          if (!ex) {
+          if (!existing) {
+            // First time seeing this key
             dedupMap.set(key, r)
             finalRows.push(r)
-          } else if (new Date(r.updated_at) > new Date(ex.updated_at)) {
-            const idx = finalRows.indexOf(ex)
-            if (idx >= 0) finalRows[idx] = r
-            dedupMap.set(key, r)
+          } else {
+            // Key exists; keep the most recently updated
+            const existingTime = new Date(existing.updated_at).getTime()
+            const currentTime = new Date(r.updated_at).getTime()
+            
+            if (currentTime > existingTime) {
+              // Replace with newer version
+              const idx = finalRows.indexOf(existing)
+              if (idx >= 0) finalRows[idx] = r
+              dedupMap.set(key, r)
+            }
           }
         })
         
-        console.log('[PA] Final:', finalRows.length, 'rows')
+        console.log('[PA] Final:', finalRows.length, 'rows (dedup from', liveRows.length, 'live +', savedRows.length, 'saved)')
+        console.log('[PA] Dedup keys:', Array.from(dedupMap.keys()).slice(0, 5))
         setQcRows(finalRows)
       }
     } catch (err) {
