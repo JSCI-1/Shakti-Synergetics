@@ -10,7 +10,7 @@ import { useDraft, useUserId } from '../../utils/useDraft.js'
 import { supabase, supabaseReady } from '../../supabaseClient.js'
 import { buildQcEmailPayload } from './qcEmailReport.js'
 import ConfirmSaveDialog from '../ConfirmSaveDialog.jsx'
-import { generateRmTupleKey, saveRmTabData, getRmTabData } from '../../utils/rmActivitySync.js'
+import { saveRmData, loadRmData } from '../../utils/rmLocalStorage.js'
 import './QualityCheck.css'
 
 // COA (Certificate of Analysis) sub-section — lazy so its tree only loads when
@@ -681,7 +681,7 @@ export default function QualityCheck({ user }) {
   const [activeTab, setActiveTab] = useDraft(`draft:${uid}:qc:activeTab`, 'rm')
   // ── Per-tab draft state ──
   const [rmDraft, setRmDraft, clearRmDraft] = useDraft(`draft:${uid}:qc:rm`, {
-    selected: RAW_MATERIALS[0].id,
+    selected: '',
     valuesByMaterial: {},  // shape: { [materialId]: { param1: val1, ... } }
     date: '', testedBy: userName,
     invoiceNo: '', batchNo: '', supplierName: '', time: '',
@@ -2843,7 +2843,7 @@ export default function QualityCheck({ user }) {
           material: tab === 'rm' ? String(values.material || '').trim() : '',
           product:  tab === 'fg' ? String(values.product || '').trim() : '',
           values,
-        }, { onConflict: 'uid,tab,batch_no,date,material' })
+        }, { onConflict: 'uid,tab,batch_no,date' })
           .then(({ error, data }) => {
             if (error) {
               liveSigRef.current[key] = ''
@@ -2867,18 +2867,42 @@ export default function QualityCheck({ user }) {
     // Clear sig so the next unsaved push for a new batch is not blocked
     const key = liveKey(tab, batchNo, date_, dryer_, material_)
     liveSigRef.current[key] = ''
-    supabase.from('qc_live_draft').upsert({
+    
+    // For RM: include material in the row
+    const liveRow = {
       uid: realUid,
       tab,
       batch_no: batchNo,
-      date:     date_,
-      grade:    tab === 'fg' ? String(values.grade || '').trim() : '',
-      material: tab === 'rm' ? String(values.material || '').trim() : '',
-      product:  tab === 'fg' ? String(values.product || '').trim() : '',
-      values:   row.values,
+      date: date_,
+      grade: tab === 'fg' ? String(values.grade || '').trim() : '',
+      material: material_,
+      product: tab === 'fg' ? String(values.product || '').trim() : '',
+      values: row.values,
       saved_at: nowIso,
-    }, { onConflict: 'uid,tab,batch_no,date,material' })
-      .then(({ error }) => { if (error) console.warn('[Mark Saved] Error:', error.message) })
+    }
+    
+    console.log('[Mark Saved] Pushing RM data - material:', material_, 'batch:', batchNo, 'date:', date_)
+    
+    // Delete any existing row first, then insert
+    supabase.from('qc_live_draft')
+      .delete()
+      .eq('uid', realUid)
+      .eq('tab', tab)
+      .eq('batch_no', batchNo)
+      .eq('date', date_)
+      .then(() => {
+        // Now insert the new row
+        supabase.from('qc_live_draft')
+          .insert([liveRow])
+          .then(({ error }) => {
+            if (error) {
+              console.error('[Mark Saved] Insert Error:', error.message)
+            } else {
+              console.log('[Mark Saved] ✅ Inserted to Supabase')
+            }
+          })
+      })
+      .catch(err => console.error('[Mark Saved] Delete error:', err.message))
   }
 
   function discardLiveActivity(tab) {
@@ -2910,9 +2934,11 @@ export default function QualityCheck({ user }) {
     liveTimerRef.current[tab] = setTimeout(() => pushLiveActivity(tab), 800)
   }
 
-  // Push live activity data to Supabase qc_live_draft
   async function pushLiveActivity(tab, overrideValues) {
-    if (!supabaseReady || !supabase || !realUid) return
+    if (!supabaseReady || !supabase || !realUid) {
+      console.log('[RM Push] SKIPPED - supabaseReady:', supabaseReady, 'supabase:', !!supabase, 'realUid:', realUid)
+      return
+    }
     
     if (tab === 'rm') {
       const d = rmDraft || {}
@@ -2920,116 +2946,246 @@ export default function QualityCheck({ user }) {
       const date_ = d.date || ''
       const material_ = d.selected || ''
       
-      if (!batchNo || !date_) return  // Need batch and date for RM
-      
-      // Use provided values or capture from DOM
-      let captured = overrideValues
-      if (!captured) {
-        captured = collectReportValues()
+      if (!batchNo || !date_) {
+        console.log('[RM Push] SKIPPED - missing batchNo or date')
+        return
       }
       
-      // Store material as a separate column for Supabase constraint
+      // If overrideValues is provided (from blur handler), use it as-is
+      // Otherwise capture from DOM
+      let valuesToStore = overrideValues
+      if (!valuesToStore) {
+        const captured = collectReportValues()
+        valuesToStore = {
+          date: date_ || null,
+          batch_no: batchNo || null,
+          tested_by: d.testedBy || null,
+          material: material_ || null,
+          brand: d.brand || null,
+          supplier_name: d.supplierName || null,
+          invoice_no: d.invoiceNo || null,
+          time: d.time || null,
+          ...captured,
+        }
+      }
+      
+      // MINIMAL ROW - just push the essentials
       const row = {
         uid: realUid,
         tab: 'rm',
         batch_no: batchNo,
         date: date_,
-        material: material_,  // Material is now part of the upsert constraint
+        material: material_,
         grade: '',
         product: '',
-        values: {
-          material: material_,
-          tested_by: d.testedBy || null,
-          supplier_name: d.supplierName || null,
-          invoice_no: d.invoiceNo || null,
-          time: d.time || null,
-          brand: d.brand || null,
-          ...captured,
-        },
+        values: valuesToStore || {},
       }
       
-      console.log('[Push] {tab: "rm", material:', material_, ', batch:', batchNo, ', date:', date_, '}')
+      console.log('[RM Push] SENDING - material:', material_, 'batch:', batchNo, 'date:', date_, 'values keys:', Object.keys(valuesToStore || {}).length)
       
-      // Upsert with constraint: (uid, tab, batch_no, date, material)
-      // This ensures one row per unique (Date, Batch No., Material) tuple
-      // If the tuple exists, UPDATE it; if not, CREATE a new row
-      supabase
-        .from('qc_live_draft')
-        .upsert(row, { onConflict: 'uid,tab,batch_no,date,material' })
-        .then(({ error }) => {
-          if (error) {
-            console.warn('[RM Push] Error:', error.message)
-          } else {
-            console.log('[RM Push] ✅ Pushed for', material_)
-          }
-        })
+      try {
+        const { data, error } = await supabase
+          .from('qc_live_draft')
+          .upsert(row, { onConflict: 'uid,tab,batch_no,date' })
+        
+        if (error) {
+          console.error('[RM Push] ERROR:', error.code, error.message)
+        } else {
+          console.log('[RM Push] SUCCESS - pushed row')
+        }
+      } catch (err) {
+        console.error('[RM Push] EXCEPTION:', err.message, err)
+      }
       return
     }
     
     // FG/IP handled by other code (not modified here)
   }
 
-  // Push whenever identity or value-bearing state changes.
-  // RM: blur-only on batch field (manual onBlur handler), no auto-push
-  useEffect(() => {
-    // RM auto-push DISABLED — blur-only via onBlur handler on batch field
-    // Don't call scheduleLivePush for RM
-  }, [rmDraft])  // eslint-disable-line react-hooks/exhaustive-deps
+  // Debounce timer ref for RM auto-push
+  const rmPushTimerRef = useRef(null)
+  const rmPrevValuesRef = useRef(null)
 
-  // RM batch blur handler: capture DOM values, save to state, persist, and push
-  // This handler implements the deduplication logic:
-  // - If (Date, Batch No., Material) tuple exists in qc_live_draft, UPDATE the row
-  // - Otherwise, CREATE a new row
-  // - Always persist captured values to localStorage for later recovery
-  const handleRmBatchBlur = useCallback(async () => {
-    if (activeTab === 'rm') {
-      const d = rmDraft
-      console.log('[RM Blur] Material:', d.selected, 'BatchNo:', d.batchNo, 'Date:', d.date)
-      
-      const captured = collectReportValues()
-      console.log('[RM] Captured:', Object.keys(captured).length, 'fields')
-      
-      // Save captured values to local state (per-material bucket)
-      setValues(captured)
-      
-      // Generate tuple key: (Date, Batch No., Material)
-      const tupleKey = generateRmTupleKey(d.date, d.batchNo, d.selected)
-      if (tupleKey) {
-        // Persist filled data to localStorage for this tuple
-        // This survives page reloads and allows recovery when switching back
-        const dataToStore = {
-          values: captured,
-          date: d.date,
-          batch_no: d.batchNo,
-          material: d.selected,
-          tested_by: d.testedBy,
-          brand: d.brand,
-          supplier_name: d.supplierName,
-          invoice_no: d.invoiceNo,
-          time: d.time,
-        }
-        saveRmTabData(uid, tupleKey, dataToStore)
-        console.log('[RM] Persisted to localStorage:', tupleKey)
-      }
-      
-      // Build the values object for qc_live_draft: flatten test values directly
-      const valuesToPush = {
-        date:          d.date || null,
-        batch_no:      d.batchNo || null,
-        tested_by:     d.testedBy || null,
-        material:      d.selected || null,
-        brand:         d.brand || null,
-        supplier_name: d.supplierName || null,
-        invoice_no:    d.invoiceNo || null,
-        time:          d.time || null,
-        // Flatten test values directly (NOT nested under 'values')
-        ...captured,
-      }
-      
-      console.log('[RM] Push:', { material: valuesToPush.material, batch: valuesToPush.batch_no, fields: Object.keys(captured).length })
-      pushLiveActivity('rm', valuesToPush)
+  // Push whenever identity or value-bearing state changes.
+  // RM: auto-push on every value change with debouncing (not waiting for batch blur)
+  useEffect(() => {
+    if (activeTab !== 'rm') return
+    if (!supabaseReady || !supabase || !realUid) return
+    
+    const d = rmDraft
+    const material = d.selected || ''
+    const date = d.date || ''
+    const batch = d.batchNo || ''
+    
+    if (!material || !date || !batch) {
+      return
     }
-  }, [activeTab, rmDraft, uid])
+    
+    // Get values from state directly
+    const paramValues = (d.valuesByMaterial && d.valuesByMaterial[material]) || {}
+    
+    // Skip if no values
+    if (Object.keys(paramValues).length === 0) {
+      return
+    }
+    
+    // Check if values actually changed (avoid infinite loops)
+    const currentValuesStr = JSON.stringify(paramValues)
+    if (rmPrevValuesRef.current === currentValuesStr) {
+      return  // No change, don't re-run
+    }
+    rmPrevValuesRef.current = currentValuesStr
+    
+    // Debounce: clear existing timer and set new one
+    if (rmPushTimerRef.current) {
+      clearTimeout(rmPushTimerRef.current)
+    }
+    
+    rmPushTimerRef.current = setTimeout(() => {
+      console.log('[RM Push] Auto-pushing - Material:', material, 'Batch:', batch, 'Values changed')
+      
+      const values = {
+        material: material,
+        date: date,
+        batch_no: batch,
+        tested_by: d.testedBy || '',
+        brand: d.brand || '',
+        supplier_name: d.supplierName || '',
+        invoice_no: d.invoiceNo || '',
+        time: d.time || '',
+        ...paramValues,
+      }
+      
+      // Save to localStorage
+      saveRmData(material, date, batch, paramValues)
+      
+      // Push to Supabase
+      supabase
+        .from('qc_live_draft')
+        .insert({
+          uid: realUid,
+          tab: 'rm',
+          batch_no: batch,
+          date: date,
+          material: material,
+          grade: '',
+          product: '',
+          values: values,
+          updated_at: new Date().toISOString(),
+        })
+        .then(({ error }) => {
+          if (error) {
+            console.log('[RM Push] Insert conflict, trying UPDATE...')
+            // Try update if insert fails (row already exists)
+            supabase
+              .from('qc_live_draft')
+              .update({
+                values: values,
+                updated_at: new Date().toISOString(),
+              })
+              .eq('uid', realUid)
+              .eq('tab', 'rm')
+              .eq('batch_no', batch)
+              .eq('date', date)
+              .eq('material', material)
+              .then(({ error: updateError }) => {
+                if (updateError) {
+                  console.error('[RM Push] Update ERROR:', updateError.message)
+                } else {
+                  console.log('[RM Push] ✅ Updated')
+                }
+              })
+          } else {
+            console.log('[RM Push] ✅ Inserted')
+          }
+        })
+    }, 500)  // Debounce: wait 500ms after last change before pushing
+    
+    return () => {
+      if (rmPushTimerRef.current) {
+        clearTimeout(rmPushTimerRef.current)
+      }
+    }
+  }, [rmDraft.selected, rmDraft.date, rmDraft.batchNo, rmDraft.valuesByMaterial, activeTab, supabaseReady, supabase, realUid])
+
+  // RM batch blur handler is now DISABLED
+  // Data is auto-pushed whenever values change via the useEffect above
+  // This function is kept for reference but not used
+  /*
+  const handleRmBatchBlur = useCallback(() => {
+    console.log('[RM Blur] HANDLER CALLED - activeTab:', activeTab)
+    // ... (old code disabled)
+  }, [activeTab, rmDraft, supabaseReady, supabase, realUid])
+  */
+
+  // Real-time subscription to qc_live_draft for collaborative editing
+  // When another operator changes data for the same (batch, date, material),
+  // update the form immediately
+  useEffect(() => {
+    if (activeTab !== 'rm') return
+    if (!supabaseReady || !supabase || !realUid) return
+    
+    const material = rmSelected
+    const date = rmDraft.date
+    const batch = rmDraft.batchNo
+    
+    if (!material || !date || !batch) {
+      console.log('[RM Realtime] ⏭️ Skipped - missing params:', { material, date, batch })
+      return
+    }
+    
+    console.log('[RM Realtime] 🔗 Subscribing to:', { material, date, batch, realUid })
+    
+    const channelName = `qc_live_draft_rm_${batch}_${date}_${material}`
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'qc_live_draft',
+          filter: `tab=eq.rm,batch_no=eq.${batch},date=eq.${date},material=eq.${material}`,
+        },
+        (payload) => {
+          console.log('[RM Realtime] 📨 Change received:', payload.eventType, payload.new)
+          
+          // Always update the form with the latest data from Supabase
+          // regardless of who made the change, since we want real-time sync
+          // across all browser instances and operators working on the same batch
+          if (payload.new && payload.new.values) {
+            const newValues = payload.new.values || {}
+            console.log('[RM Realtime] ✅ Updating form with latest data from Supabase')
+            
+            // Update the form with the new values
+            setRmDraft(prev => ({
+              ...prev,
+              valuesByMaterial: {
+                ...prev.valuesByMaterial,
+                [material]: newValues
+              }
+            }))
+            setValues(newValues)
+            
+            console.log('[RM Realtime] ✅ Form updated with new values:', Object.keys(newValues).length, 'fields')
+          }
+        }
+      )
+      .on('subscribe', (status) => {
+        console.log('[RM Realtime] 📶 Subscribe status:', status)
+      })
+      .on('error', (error) => {
+        console.error('[RM Realtime] ❌ Subscription error:', error)
+      })
+      .subscribe()
+    
+    console.log('[RM Realtime] 🟢 Channel subscribed:', channelName)
+    
+    return () => {
+      console.log('[RM Realtime] 🔴 Unsubscribing from:', channelName)
+      supabase.removeChannel(channel)
+    }
+  }, [rmSelected, rmDraft.date, rmDraft.batchNo, activeTab, supabaseReady, supabase, realUid])
 
   // When RM material changes, auto-push the PREVIOUS material's data before switching
   // Also persist the data to localStorage for the previous tuple
@@ -3049,58 +3205,80 @@ export default function QualityCheck({ user }) {
       
       // Only push if there's actual data
       if (Object.keys(prevValues).length > 0) {
-        // Build values in the format pushLiveActivity expects
-        const capturedValues = {
-          ...prevValues,
-        }
+        console.log('[RM Auto] Material switched, saving previous material:', prevMaterial)
+        // Save the previous material's data to localStorage
+        saveRmData(prevMaterial, rmDraft.date, rmDraft.batchNo, prevValues)
         
-        const valuesToPush = {
-          date: rmDraft.date || null,
-          batch_no: rmDraft.batchNo || null,
-          tested_by: rmDraft.testedBy || null,
-          material: prevMaterial,
-          brand: rmDraft.brand || null,
-          supplier_name: rmDraft.supplierName || null,
-          invoice_no: rmDraft.invoiceNo || null,
-          time: rmDraft.time || null,
-          ...capturedValues,
-        }
-        
-        // Also persist to localStorage for this tuple
-        const tupleKey = generateRmTupleKey(rmDraft.date, rmDraft.batchNo, prevMaterial)
-        if (tupleKey) {
-          const dataToStore = {
-            values: capturedValues,
+        // Push previous material's data to Supabase immediately
+        if (supabaseReady && supabase && realUid && rmDraft.date && rmDraft.batchNo) {
+          console.log('[RM Auto] Pushing previous material to Supabase:', prevMaterial)
+          
+          const values = {
+            material: prevMaterial,
             date: rmDraft.date,
             batch_no: rmDraft.batchNo,
-            material: prevMaterial,
-            tested_by: rmDraft.testedBy,
-            brand: rmDraft.brand,
-            supplier_name: rmDraft.supplierName,
-            invoice_no: rmDraft.invoiceNo,
-            time: rmDraft.time,
+            tested_by: rmDraft.testedBy || '',
+            brand: rmDraft.brand || '',
+            supplier_name: rmDraft.supplierName || '',
+            invoice_no: rmDraft.invoiceNo || '',
+            time: rmDraft.time || '',
+            ...prevValues,
           }
-          saveRmTabData(uid, tupleKey, dataToStore)
-          console.log('[RM Auto] Persisted on material switch:', tupleKey)
+          
+          supabase
+            .from('qc_live_draft')
+            .delete()
+            .eq('uid', realUid)
+            .eq('tab', 'rm')
+            .eq('batch_no', rmDraft.batchNo)
+            .eq('date', rmDraft.date)
+            .eq('material', prevMaterial)
+            .then(() => {
+              supabase.from('qc_live_draft')
+                .insert([{
+                  uid: realUid,
+                  tab: 'rm',
+                  batch_no: rmDraft.batchNo,
+                  date: rmDraft.date,
+                  material: prevMaterial,
+                  grade: '',
+                  product: '',
+                  values: values,
+                  updated_at: new Date().toISOString(),
+                }])
+                .then(({ error }) => {
+                  if (error) {
+                    console.error('[RM Auto] Push ERROR:', error.message)
+                  } else {
+                    console.log('[RM Auto] ✅ Pushed previous material to Supabase')
+                  }
+                })
+            })
         }
-        
-        console.log('[RM Auto] Push on material switch:', { from: prevMaterial, to: rmSelected, fields: Object.keys(prevValues).length })
-        pushLiveActivity('rm', valuesToPush)
       }
       
       window.rmPrevMaterial = rmSelected
       
       // Load data for the NEW material from localStorage if available
-      const newTupleKey = generateRmTupleKey(rmDraft.date, rmDraft.batchNo, rmSelected)
-      if (newTupleKey) {
-        const storedData = getRmTabData(uid, newTupleKey)
-        if (storedData && storedData.values) {
-          console.log('[RM Auto] Loading from localStorage for new material:', newTupleKey)
-          setValues(storedData.values)
-        }
+      console.log('[RM Auto] Loading data for new material:', rmSelected)
+      const saved = loadRmData(rmSelected, rmDraft.date, rmDraft.batchNo)
+      if (saved && saved.values) {
+        console.log('[RM Auto] Found saved data for new material, restoring')
+        
+        // Update BOTH rmDraft.valuesByMaterial AND the values state
+        setRmDraft(prev => ({
+          ...prev,
+          valuesByMaterial: {
+            ...prev.valuesByMaterial,
+            [rmSelected]: saved.values
+          }
+        }))
+        
+        // Also update the values state so the form re-renders
+        setValues(saved.values)
       }
     }
-  }, [rmSelected, activeTab, rmDraft, uid])
+  }, [rmSelected, activeTab, rmDraft, supabaseReady, supabase, realUid])
 
   // Load RM live draft data from Supabase when batch number is filled
   useEffect(() => {
@@ -3432,6 +3610,7 @@ export default function QualityCheck({ user }) {
             value={value}
             onChange={e => { onChange(e.target.value); bt.reset(); bt.openPopup() }}
           >
+            <option value="">— Select —</option>
             {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
           </select>
           {/* Edit icon — shown when a brand is already saved */}
@@ -3466,8 +3645,7 @@ export default function QualityCheck({ user }) {
 
   function renderRM() {
     const mat = RAW_MATERIALS.find(m => m.id === rmSelected)
-    if (!mat) return null
-    const displayLabel = rmBrand ? `${mat.label} – ${rmBrand}` : mat.label
+    const displayLabel = mat && rmBrand ? `${mat.label} – ${rmBrand}` : (mat ? mat.label : '')
     return (
       <>
         <DropdownWithBrand
@@ -3480,16 +3658,20 @@ export default function QualityCheck({ user }) {
           }}
           bt={rmBT}
         />
-        <div className="qc-mat-title">{displayLabel}</div>
-        {mat.type === 'spec' && (
+        {mat && (
           <>
-            <SpecTable params={mat.params} values={values} onChange={setVal} />
-            <OverallResult results={collectResults(mat, values)} />
+            <div className="qc-mat-title">{displayLabel}</div>
+            {mat.type === 'spec' && (
+              <>
+                <SpecTable params={mat.params} values={values} onChange={setVal} />
+                <OverallResult results={collectResults(mat, values)} />
+              </>
+            )}
+            {mat.type === 'formula-only' && mat.tests.map(t => (
+              <FormulaCalculator key={`${t.id}-${resetKey}`} formula={t} />
+            ))}
           </>
         )}
-        {mat.type === 'formula-only' && mat.tests.map(t => (
-          <FormulaCalculator key={`${t.id}-${resetKey}`} formula={t} />
-        ))}
       </>
     )
   }
@@ -4603,7 +4785,7 @@ export default function QualityCheck({ user }) {
           activeTab === 'rm' ? [
             { key: 'rinv',       label: 'Invoice No.',                            placeholder: 'e.g. INV-001', value: rmInvoiceNo,    onChange: setRmInvoiceNo },
             { key: 'rsupplier',  label: 'Supplier Name / आपूर्तिकर्ता का नाम',  value: rmSupplierName,        onChange: setRmSupplierName },
-            { key: 'rbatch',     label: 'Batch No. / बैच नं.',                   placeholder: 'e.g. 3512',    value: rmBatchNo,       onChange: setRmBatchNo, onBlur: handleRmBatchBlur },
+            { key: 'rbatch',     label: 'Batch No. / बैच नं.',                   placeholder: 'e.g. 3512',    value: rmBatchNo,       onChange: setRmBatchNo },
             { key: 'rtime',      label: 'Time / समय',                            value: rmTime,                onChange: setRmTime, type: 'time' },
           ] :
           activeTab === 'ip' ? [
