@@ -645,6 +645,8 @@ function DryerForm({
   // Production breakdown input: `field` is 'bags' or 'qty' for part `key`.
   // Updates that input and recomputes the part's Total (bags × quantity),
   // stamping each changed field's own entry time like set() does.
+  // Production Summary fields are completely independent - editing them does NOT
+  // affect the hourly log table or trigger auto-recalculation.
   const setProd = (key, field, v) => {
     const inputKey = `${key}_${field}`
     setForm(p => {
@@ -658,13 +660,8 @@ function DryerForm({
       next[key] = computeProdPart(next[`${key}_bags`], next[`${key}_qty`])
       stamp(inputKey, p[inputKey], v)
       stamp(key, p[key], next[key])
-      // Auto part: a typed Quantity is the operator's own value (kept until
-      // cleared — clearing it brings the auto bag size back).
-      if (AUTO_PROD_KEYS.includes(key) && field === 'qty') {
-        next[`${key}_qty_manual`] = String(v ?? '').trim() !== ''
-      }
       next.__ts = nextTs
-      return AUTO_PROD_KEYS.includes(key) ? applyAutoProd(next) : next
+      return next
     })
   }
 
@@ -688,7 +685,10 @@ function DryerForm({
       changed = true
     }
     AUTO_PROD_KEYS.forEach(k => {
-      put(`${k}_bags`, auto[k].bags)
+      // If operator manually edited bags, don't overwrite it
+      if (!next[`${k}_bags_manual`]) {
+        put(`${k}_bags`, auto[k].bags)
+      }
       if (!next[`${k}_qty_manual`]) put(`${k}_qty`, auto[k].size)
       put(k, computeProdPart(next[`${k}_bags`], next[`${k}_qty`]))
     })
@@ -1238,6 +1238,11 @@ function DryerForm({
       ),
     }))
     showToast('Data saved successfully')
+    // ── RECALCULATE PRODUCTION SUMMARY ──
+    // After successfully saving a new hourly entry, recalculate the production
+    // summary to pick up the new values. This ensures the totals reflect all
+    // saved hourly data when synced to Google Sheets.
+    setForm(p => applyAutoProd(p))
   }
 
 
@@ -1504,6 +1509,12 @@ function DryerForm({
             return next
           })
           showToast('Changes saved successfully')
+          // ── RECALCULATE PRODUCTION SUMMARY ──
+          // After successfully saving the edited row, recalculate the production
+          // summary to pick up the new values (fixes the bug where edited data
+          // was not reflected in the summary). This ensures the totals are correct
+          // when synced to Google Sheets.
+          setForm(p => applyAutoProd(p))
           return
         }
         // Zero rows → guard mismatch (another device committed). Loop and retry.
@@ -3442,11 +3453,8 @@ function DryerForm({
                     placeholder="0"
                     aria-label={`${part.label} — No. of Bags`}
                     value={form[`${part.key}_bags`] ?? ''}
-                    readOnly={part.auto}
-                    tabIndex={part.auto ? -1 : undefined}
-                    title={part.auto ? 'Auto-filled from the hourly log (No. of Bag Per Hours)' : undefined}
-                    style={part.auto ? { background: '#f5f0ea' } : undefined}
-                    onChange={e => { if (!part.auto) setProd(part.key, 'bags', e.target.value) }}
+                    title={part.auto ? 'Auto-filled from hourly log — editable' : undefined}
+                    onChange={e => setProd(part.key, 'bags', e.target.value)}
                   />
                   <input
                     type="text"
