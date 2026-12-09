@@ -960,6 +960,22 @@ function DryerForm({
       })
       // Avoid a needless state update (and re-render) when nothing new arrived.
       if (!changed) return p
+
+      // Restore row warnings and proceeded state from saved __cautions
+      // so underlines appear on out-of-range values when rows are reloaded
+      const restoredWarnings = {}
+      const restoredProceeded = {}
+      nextRows.forEach((row, idx) => {
+        if (row && row.__cautions && typeof row.__cautions === 'object') {
+          restoredWarnings[idx] = row.__cautions
+          restoredProceeded[idx] = true
+        }
+      })
+      if (Object.keys(restoredWarnings).length) {
+        setRowWarnings(prev => ({ ...prev, ...restoredWarnings }))
+        setRowProceeded(prev => ({ ...prev, ...restoredProceeded }))
+      }
+
       return { ...p, rows: nextRows }
     })
   }
