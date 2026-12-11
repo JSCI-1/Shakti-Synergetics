@@ -1693,6 +1693,269 @@ details[open] .dr-cal-summary::after {
   color: #333;
 }
 
+/* ════════════════════════════════════
+   Separator Line — visual break between sections
+   ════════════════════════════════════ */
+
+.dr-separator-line {
+  height: 2px;
+  background-color: #999;
+  margin: 24px 0;
+  border: none;
+  box-shadow: none;
+}
+
+/* ════════════════════════════════════
+   Repacking Details — per-day repacking entries (8 columns with auto totals)
+   ════════════════════════════════════ */
+
+.dr-repacking-details-section {
+  margin-top: 16px;
+  padding: 16px;
+  background-color: #f5f5f5;
+}
+
+.dr-repacking-details-section .dr-label {
+  display: block;
+  margin-bottom: 12px;
+  font-weight: 700;
+  color: #2d2d2d;
+  font-size: 13px;
+}
+
+/* ── Desktop Table ── */
+.dr-repacking-desktop {
+  display: block;
+  overflow-x: auto;
+  width: 100%;
+}
+
+.dr-repacking-details-table {
+  width: 100%;
+  border-collapse: collapse;
+  border: 1px solid #ccc;
+  background-color: #fff;
+  font-size: 12px;
+  table-layout: fixed;
+}
+
+.dr-repacking-header-group {
+  background-color: #d4d4d4;
+  font-weight: 700;
+  border: 1px solid #999;
+  text-align: center;
+}
+
+.dr-repacking-details-table thead {
+  background-color: #e8e8e8;
+}
+
+.dr-repacking-details-table th {
+  padding: 8px 6px;
+  text-align: left;
+  font-weight: 700;
+  border: 1px solid #bbb;
+  font-size: 11px;
+  color: #333;
+  word-wrap: break-word;
+}
+
+.dr-repacking-details-table td {
+  padding: 6px;
+  border: 1px solid #ddd;
+  vertical-align: middle;
+  word-wrap: break-word;
+}
+
+.dr-repacking-details-row:nth-child(even) {
+  background-color: #fafafa;
+}
+
+.dr-repacking-details-row:nth-child(odd) {
+  background-color: #fff;
+}
+
+.dr-repacking-details-input {
+  width: 100%;
+  padding: 5px 4px;
+  border: 1px solid #aaa;
+  border-radius: 3px;
+  font-size: 11px;
+  box-sizing: border-box;
+}
+
+.dr-repacking-details-input:focus {
+  outline: none;
+  border-color: #2196f3;
+  box-shadow: 0 0 3px rgba(33, 150, 243, 0.4);
+}
+
+.dr-repacking-details-total {
+  background-color: #fffacd;
+  border: 1px solid #daa520;
+  font-weight: 600;
+  color: #333;
+}
+
+.dr-repacking-details-total:focus {
+  background-color: #fffacd;
+  border-color: #2196f3;
+  box-shadow: 0 0 3px rgba(33, 150, 243, 0.4);
+}
+
+.dr-repacking-details-delete-btn {
+  padding: 4px 6px;
+  background-color: #ffebee;
+  border: 1px solid #ef5350;
+  color: #c62828;
+  border-radius: 3px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 12px;
+  transition: all 0.2s ease;
+  min-width: 30px;
+  flex-shrink: 0;
+}
+
+.dr-repacking-details-delete-btn:hover {
+  background-color: #ef5350;
+  color: #fff;
+}
+
+/* ── Mobile Card View ── */
+.dr-repacking-mobile {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dr-repacking-details-card {
+  background-color: #fff;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  padding: 12px;
+}
+
+.dr-repacking-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eee;
+  font-weight: 700;
+  color: #333;
+  font-size: 12px;
+}
+
+.dr-repacking-card-delete-btn {
+  padding: 4px 8px;
+  background-color: #ffebee;
+  border: 1px solid #ef5350;
+  color: #c62828;
+  border-radius: 3px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.dr-repacking-card-delete-btn:hover {
+  background-color: #ef5350;
+  color: #fff;
+}
+
+.dr-repacking-card-section {
+  margin-bottom: 12px;
+}
+
+.dr-repacking-card-section:last-child {
+  margin-bottom: 0;
+}
+
+.dr-repacking-card-title {
+  font-weight: 700;
+  color: #2196f3;
+  font-size: 11px;
+  margin-bottom: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+
+.dr-repacking-card-field {
+  margin-bottom: 8px;
+}
+
+.dr-repacking-card-field label {
+  display: block;
+  font-weight: 600;
+  color: #333;
+  font-size: 11px;
+  margin-bottom: 4px;
+}
+
+.dr-repacking-card-input {
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #aaa;
+  border-radius: 4px;
+  font-size: 12px;
+  box-sizing: border-box;
+}
+
+.dr-repacking-card-input:focus {
+  outline: none;
+  border-color: #2196f3;
+  box-shadow: 0 0 4px rgba(33, 150, 243, 0.4);
+}
+
+.dr-repacking-card-total {
+  background-color: #fffacd;
+  border: 1px solid #daa520;
+  font-weight: 600;
+  color: #333;
+}
+
+.dr-repacking-card-total:focus {
+  background-color: #fffacd;
+  border-color: #2196f3;
+  box-shadow: 0 0 4px rgba(33, 150, 243, 0.4);
+}
+
+/* ── Add Row Button ── */
+.dr-repacking-details-add-btn {
+  align-self: flex-start;
+  margin-top: 12px;
+  padding: 8px 12px;
+  background-color: #4caf50;
+  color: #fff;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 12px;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+
+.dr-repacking-details-add-btn:hover {
+  background-color: #45a049;
+}
+
+.dr-repacking-details-add-btn:active {
+  transform: scale(0.98);
+}
+
+/* ── Mobile Responsive ── */
+@media (max-width: 768px) {
+  .dr-repacking-desktop {
+    display: none;
+  }
+
+  .dr-repacking-mobile {
+    display: flex;
+  }
+}
+
 .dr-maint-time {
   margin-left: auto;
   background: #e8f5e9;

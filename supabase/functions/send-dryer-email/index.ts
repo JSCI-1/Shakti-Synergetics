@@ -308,6 +308,60 @@ function buildGrid(payload: Record<string, unknown>): { grid: Cell[][]; merges: 
   }
 
   blank()
+
+  // ── Repacking Details Section ──
+  const repackingData = Array.isArray(payload.repacking_details) ? payload.repacking_details : []
+  if (repackingData.length > 0 || true) {  // Always show section (empty or with data)
+    grid.push([{ v: 'REPACKING DETAILS', s: 'section', noWidth: true }])
+    const repMergeRow = grid.length - 1
+    merges.push({ s: { r: repMergeRow, c: 0 }, e: { r: repMergeRow, c: 7 } })
+
+    // Repacking headers with text wrapping for long names
+    grid.push([
+      cell('OLD\nMATERIAL', 'header'),
+      cell('NO. OF\nOLD BAGS', 'header'),
+      cell('OLD QTY\n(KG)', 'header'),
+      cell('OLD\nTOTAL (KG)', 'header'),
+      cell('NEW\nMATERIAL', 'header'),
+      cell('NO. OF\nNEW BAGS', 'header'),
+      cell('NEW QTY\n(KG)', 'header'),
+      cell('NEW\nTOTAL (KG)', 'header'),
+    ])
+
+    // Repacking data rows (empty or with data)
+    if (repackingData.length > 0) {
+      repackingData.forEach(rep => {
+        grid.push([
+          cell(v(rep.old_material), 'cell'),
+          cell(v(rep.old_bags), 'cell'),
+          cell(v(rep.old_qty), 'cell'),
+          cell(v(rep.old_total), 'cell'),
+          cell(v(rep.new_material), 'cell'),
+          cell(v(rep.new_bags), 'cell'),
+          cell(v(rep.new_qty), 'cell'),
+          cell(v(rep.new_total), 'cell'),
+        ])
+      })
+    } else {
+      // Show 3 empty rows if no data
+      for (let i = 0; i < 3; i++) {
+        grid.push([
+          cell('', 'cell'),
+          cell('', 'cell'),
+          cell('', 'cell'),
+          cell('', 'cell'),
+          cell('', 'cell'),
+          cell('', 'cell'),
+          cell('', 'cell'),
+          cell('', 'cell'),
+        ])
+      }
+    }
+
+    blank()
+  }
+
+  blank()
   // Time the log sheet was saved (sent by the website); a retry keeps the original time.
   const savedIso = v(payload.saved_at)
   const savedAt = (savedIso ? new Date(savedIso) : new Date()).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', hour12: true })

@@ -436,6 +436,10 @@ function DryerForm({
   // { operator, created_at }. Checked every time form.date changes.
   const [logAlreadySaved, setLogAlreadySaved] = useState(null)
 
+  // Repacking Details state — array of repacking entries
+  // Each entry: { old_material, old_bags, old_qty, old_total, old_total_manual, new_material, new_bags, new_qty, new_total, new_total_manual }
+  const [repackingDetails, setRepackingDetails] = useState([])
+
   // Repair a stale/partial restored draft ONCE on mount so the section can
   // never crash on a malformed shape (missing rows, missing nested fields).
   // normalizeForm is idempotent, so if the draft is already valid this writes
@@ -1649,6 +1653,63 @@ function DryerForm({
     })
   }
 
+  // ── Repacking Details helpers ───────────────────────────────────────────
+  function addRepackingRow() {
+    setRepackingDetails(prev => [
+      ...prev,
+      { 
+        old_material: '', old_bags: '', old_qty: '', old_total: '', old_total_manual: false,
+        new_material: '', new_bags: '', new_qty: '', new_total: '', new_total_manual: false
+      }
+    ])
+  }
+
+  function calculateTotal(bags, qty) {
+    const b = parseFloat(bags) || 0
+    const q = parseFloat(qty) || 0
+    return b * q
+  }
+
+  function updateRepackingRow(index, field, value) {
+    setRepackingDetails(prev => {
+      const updated = [...prev]
+      const row = { ...updated[index] }
+
+      // Check if updating a TOTAL field manually
+      const isOldTotalField = field === 'old_total'
+      const isNewTotalField = field === 'new_total'
+
+      if (isOldTotalField) {
+        row.old_total = value
+        row.old_total_manual = true
+      } else if (isNewTotalField) {
+        row.new_total = value
+        row.new_total_manual = true
+      } else if (field === 'old_bags' || field === 'old_qty') {
+        row[field] = value
+        // Recalculate old_total if not manually edited
+        if (!row.old_total_manual) {
+          row.old_total = calculateTotal(row.old_bags, row.old_qty).toString()
+        }
+      } else if (field === 'new_bags' || field === 'new_qty') {
+        row[field] = value
+        // Recalculate new_total if not manually edited
+        if (!row.new_total_manual) {
+          row.new_total = calculateTotal(row.new_bags, row.new_qty).toString()
+        }
+      } else {
+        row[field] = value
+      }
+
+      updated[index] = row
+      return updated
+    })
+  }
+
+  function deleteRepackingRow(index) {
+    setRepackingDetails(prev => prev.filter((_, i) => i !== index))
+  }
+
   async function handleSubmit(e) {
     e.preventDefault()
 
@@ -1804,6 +1865,9 @@ function DryerForm({
 
           log_rows: logRows,
 
+          // Repacking details — array of repacking entries per day
+          repacking_details: repackingDetails.length > 0 ? repackingDetails : null,
+
           // Per-field entry/change times for the bottom-form + calibration
           // fields { key: ISO }. The sheet sync renders each field's own
           // Timestamp from this and preserves unchanged fields' original time.
@@ -1909,6 +1973,8 @@ function DryerForm({
             cal_fbd_sensor:    form.cal_fbd_sensor,
             cal_chamber_temp:   form.cal_chamber_temp,
             cal_chamber_sensor: form.cal_chamber_sensor,
+            // Repacking details
+            repacking_details:  repackingDetails.length > 0 ? repackingDetails : null,
           },
         }).catch(() => { /* non-fatal — email failure never blocks the save */ })
       }
@@ -3514,6 +3580,269 @@ function DryerForm({
             </div>
 
           </div>
+
+          {/* ── REPACKING DETAILS ── */}
+          <div className="dr-repacking-details-section">
+
+            <label className="dr-label">
+              Repacking Details /{' '}
+              <span className="dr-label-hi">
+                पुनः पैकिंग विवरण
+              </span>
+            </label>
+
+            {/* Desktop Table */}
+            <div className="dr-repacking-desktop">
+              <table className="dr-repacking-details-table">
+                <colgroup>
+                  <col style={{width: '12.5%'}} />
+                  <col style={{width: '12.5%'}} />
+                  <col style={{width: '12.5%'}} />
+                  <col style={{width: '12.5%'}} />
+                  <col style={{width: '12.5%'}} />
+                  <col style={{width: '12.5%'}} />
+                  <col style={{width: '12.5%'}} />
+                  <col style={{width: '12.5%'}} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th colSpan="4" className="dr-repacking-header-group">OLD BAG (FROM)</th>
+                    <th colSpan="4" className="dr-repacking-header-group">NEW BAG (TO)</th>
+                  </tr>
+                  <tr>
+                    <th>Old Material</th>
+                    <th>No. of Bags</th>
+                    <th>Quantity (kg)</th>
+                    <th>Total (kg)</th>
+                    <th>New Material</th>
+                    <th>No. of Bags</th>
+                    <th>Quantity (kg)</th>
+                    <th>Total (kg)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {repackingDetails.map((row, idx) => (
+                    <tr key={idx} className="dr-repacking-details-row">
+                      <td>
+                        <input
+                          type="text"
+                          className="dr-repacking-details-input"
+                          placeholder="Material"
+                          value={row.old_material}
+                          onChange={e => updateRepackingRow(idx, 'old_material', e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          className="dr-repacking-details-input"
+                          placeholder="Bags"
+                          value={row.old_bags}
+                          onChange={e => updateRepackingRow(idx, 'old_bags', e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          className="dr-repacking-details-input"
+                          placeholder="kg"
+                          value={row.old_qty}
+                          onChange={e => updateRepackingRow(idx, 'old_qty', e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          className="dr-repacking-details-input dr-repacking-details-total"
+                          placeholder="Total"
+                          value={row.old_total}
+                          onChange={e => updateRepackingRow(idx, 'old_total', e.target.value)}
+                          title="Auto-calculated: No. of Bags × Quantity. Editable."
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          className="dr-repacking-details-input"
+                          placeholder="Material"
+                          value={row.new_material}
+                          onChange={e => updateRepackingRow(idx, 'new_material', e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          className="dr-repacking-details-input"
+                          placeholder="Bags"
+                          value={row.new_bags}
+                          onChange={e => updateRepackingRow(idx, 'new_bags', e.target.value)}
+                        />
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          className="dr-repacking-details-input"
+                          placeholder="kg"
+                          value={row.new_qty}
+                          onChange={e => updateRepackingRow(idx, 'new_qty', e.target.value)}
+                        />
+                      </td>
+                      <td style={{display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px'}}>
+                        <input
+                          type="text"
+                          className="dr-repacking-details-input dr-repacking-details-total"
+                          placeholder="Total"
+                          value={row.new_total}
+                          onChange={e => updateRepackingRow(idx, 'new_total', e.target.value)}
+                          title="Auto-calculated: No. of Bags × Quantity. Editable."
+                          style={{flex: 1}}
+                        />
+                        <button
+                          type="button"
+                          className="dr-repacking-details-delete-btn"
+                          onClick={() => deleteRepackingRow(idx)}
+                          title="Delete this row"
+                        >
+                          ✕
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Mobile Card View */}
+            <div className="dr-repacking-mobile">
+              {repackingDetails.map((row, idx) => (
+                <div key={idx} className="dr-repacking-details-card">
+                  <div className="dr-repacking-card-header">
+                    <span>Entry {idx + 1}</span>
+                    <button
+                      type="button"
+                      className="dr-repacking-card-delete-btn"
+                      onClick={() => deleteRepackingRow(idx)}
+                      title="Delete this entry"
+                    >
+                      ✕
+                    </button>
+                  </div>
+
+                  <div className="dr-repacking-card-section">
+                    <div className="dr-repacking-card-title">OLD BAG (FROM)</div>
+                    
+                    <div className="dr-repacking-card-field">
+                      <label>Old Material</label>
+                      <input
+                        type="text"
+                        className="dr-repacking-card-input"
+                        placeholder="Material name"
+                        value={row.old_material}
+                        onChange={e => updateRepackingRow(idx, 'old_material', e.target.value)}
+                      />
+                    </div>
+
+                    <div className="dr-repacking-card-field">
+                      <label>Number of Old Bags</label>
+                      <input
+                        type="text"
+                        className="dr-repacking-card-input"
+                        placeholder="Number of bags"
+                        value={row.old_bags}
+                        onChange={e => updateRepackingRow(idx, 'old_bags', e.target.value)}
+                      />
+                    </div>
+
+                    <div className="dr-repacking-card-field">
+                      <label>Old Quantity (kg)</label>
+                      <input
+                        type="text"
+                        className="dr-repacking-card-input"
+                        placeholder="e.g. 25, 50, 1000"
+                        value={row.old_qty}
+                        onChange={e => updateRepackingRow(idx, 'old_qty', e.target.value)}
+                      />
+                    </div>
+
+                    <div className="dr-repacking-card-field">
+                      <label>Old Total (kg)</label>
+                      <input
+                        type="text"
+                        className="dr-repacking-card-input dr-repacking-card-total"
+                        placeholder="Auto-calculated"
+                        value={row.old_total}
+                        onChange={e => updateRepackingRow(idx, 'old_total', e.target.value)}
+                        title="Auto-calculated: No. of Bags × Quantity. Editable."
+                      />
+                    </div>
+                  </div>
+
+                  <div className="dr-repacking-card-section">
+                    <div className="dr-repacking-card-title">NEW BAG (TO)</div>
+                    
+                    <div className="dr-repacking-card-field">
+                      <label>New Material</label>
+                      <input
+                        type="text"
+                        className="dr-repacking-card-input"
+                        placeholder="Material name"
+                        value={row.new_material}
+                        onChange={e => updateRepackingRow(idx, 'new_material', e.target.value)}
+                      />
+                    </div>
+
+                    <div className="dr-repacking-card-field">
+                      <label>Number of New Bags</label>
+                      <input
+                        type="text"
+                        className="dr-repacking-card-input"
+                        placeholder="Number of bags"
+                        value={row.new_bags}
+                        onChange={e => updateRepackingRow(idx, 'new_bags', e.target.value)}
+                      />
+                    </div>
+
+                    <div className="dr-repacking-card-field">
+                      <label>New Quantity (kg)</label>
+                      <input
+                        type="text"
+                        className="dr-repacking-card-input"
+                        placeholder="e.g. 25, 50, 1000"
+                        value={row.new_qty}
+                        onChange={e => updateRepackingRow(idx, 'new_qty', e.target.value)}
+                      />
+                    </div>
+
+                    <div className="dr-repacking-card-field">
+                      <label>New Total (kg)</label>
+                      <input
+                        type="text"
+                        className="dr-repacking-card-input dr-repacking-card-total"
+                        placeholder="Auto-calculated"
+                        value={row.new_total}
+                        onChange={e => updateRepackingRow(idx, 'new_total', e.target.value)}
+                        title="Auto-calculated: No. of Bags × Quantity. Editable."
+                      />
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              className="dr-repacking-details-add-btn"
+              onClick={addRepackingRow}
+              title="Add a new repacking entry"
+            >
+              + Add Row
+            </button>
+
+          </div>
+
+
+          {/* ── SEPARATOR LINE ── */}
+          <div className="dr-separator-line"></div>
 
 
           {/* Incharge */}
