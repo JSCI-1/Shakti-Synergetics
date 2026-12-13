@@ -29,7 +29,7 @@ const TABS = [
 
 // ─────────────────────────────────────────────────────────────
 // Finished Goods live push to Production → Activity (qc_activity_draft).
-// DISABLED — the new QC → Production Activity link replaces this.
+// DISABLED — use qc_live_draft via pushLiveActivity() instead
 // ─────────────────────────────────────────────────────────────
 const FG_ACTIVITY_LIVE_PUSH_ENABLED = false
 
@@ -712,7 +712,7 @@ export default function QualityCheck({ user }) {
     sieveLog: {},
     // Per-dryer FG value buckets (ND1 / ND2). Fully independent — switching
     // never overwrites/clears/mixes. Legacy flat `values` is migrated into ND1.
-    dryer: 'ND1',
+    dryer: null,
     // Per-(dryer, grade) FG values, per-grade UPL values, per-grade sieve logs.
     valuesByDryer: { ND1: {}, ND2: {} },   // shape: { [dryer]: { [grade]: {...} } }
     uplValuesByGrade: {},                   // shape: { [grade]: {...} }
@@ -729,11 +729,12 @@ export default function QualityCheck({ user }) {
   })
 
   // When user logs in mid-session (e.g. tab restore), backfill empty testedBy fields
+  // Also ensure testedBy is ALWAYS the current logged-in user (not from another operator's session)
   useEffect(() => {
     if (!userName) return
-    setRmDraft(p => ({ ...p, testedBy: p.testedBy || userName }))
-    setIpDraft(p => ({ ...p, testedBy: p.testedBy || userName }))
-    setFgDraft(p => ({ ...p, testedBy: p.testedBy || userName }))
+    setRmDraft(p => ({ ...p, testedBy: userName }))
+    setIpDraft(p => ({ ...p, testedBy: userName }))
+    setFgDraft(p => ({ ...p, testedBy: userName }))
   }, [userName])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── FG per-dryer × per-grade buckets ──
@@ -743,12 +744,12 @@ export default function QualityCheck({ user }) {
   // compatible with old flat drafts (legacy `values` migrates into ND1/normal;
   // flat uplValues/sieveLog migrate into the 'normal' grade). Handled via
   // derived reads + setter rewrites so DRAFT_VERSION does not need bumping.
-  const fgDryer   = fgDraft.dryer || 'ND1'
+  const fgDryer   = fgDraft.dryer || null
   const fgGrade   = fgDraft.uplGrade || 'normal'
 
   // Legacy-safe per-(dryer,grade) values bucket.
   const fgValuesByDryer = fgDraft.valuesByDryer || { ND1: { normal: fgDraft.values || {} }, ND2: {} }
-  const fgDryerBucket   = fgValuesByDryer[fgDryer] || {}
+  const fgDryerBucket   = fgDryer ? (fgValuesByDryer[fgDryer] || {}) : {}
   // A dryer bucket may be legacy flat (values object) or grade-keyed.
   const fgValues = (fgDryerBucket && typeof fgDryerBucket === 'object' && !Array.isArray(fgDryerBucket))
     ? (fgDryerBucket[fgGrade] || {})
@@ -1073,6 +1074,8 @@ export default function QualityCheck({ user }) {
 
   // ── resetKey for FormulaCalculator remounting ──
   const [resetKey, setResetKey] = useState(0)
+  const [userSelectedDryer, setUserSelectedDryer] = useState(false)  // track if user explicitly selected dryer in this session
+  const [userSelectedGrade, setUserSelectedGrade] = useState(false)  // track if user explicitly selected grade in this session
 
   // ── Latest computed Wet/Dry Sieve formula results + chosen UPL micron
   //    target (OMRI only). Lets the operator push a sieve formula result
@@ -1218,6 +1221,27 @@ export default function QualityCheck({ user }) {
     // already-live batch UPSERTS onto its existing card instead of creating a
     // new one.
     const batchKey = (d.batchNo || '').trim() || null
+    
+    // ── Capture ALL FG form data for complete In-Progress display ──
+    // Collect all current form values to show complete grade-specific UI in Production Activity
+    const captured = collectReportValues()
+    
+    // Fill in formula inputs from state (same logic as buildFgRow)
+    const stateInputs = fgFormulaInputsByGrade[grade] || {}
+    const capturedFilled = {}
+    Object.entries(captured).forEach(([k, v]) => {
+      if (v !== undefined && v !== null && v !== '') capturedFilled[k] = v
+    })
+    Object.entries(stateInputs).forEach(([formulaId, vars]) => {
+      if (!vars || typeof vars !== 'object') return
+      Object.entries(vars).forEach(([varKey, val]) => {
+        const flatKey = `${formulaId}__${varKey}`
+        if ((capturedFilled[flatKey] === undefined || capturedFilled[flatKey] === null || capturedFilled[flatKey] === '') && val !== undefined && val !== null && val !== '') {
+          capturedFilled[flatKey] = val
+        }
+      })
+    })
+    
     const row = {
       dryer,
       log_date: logDate,
@@ -1242,6 +1266,19 @@ export default function QualityCheck({ user }) {
       wet_sieve_log: override.wetLog ?? (log.fg_wetSieve || []),
       dry_sieve_log: override.dryLog ?? (log.fg_drySieve || []),
       tested_by: d.testedBy || userName || null,
+      // ── NEW: Include complete FG form data ──
+      batch_no_key: batchKey,
+      dryer_key: dryer,
+      product_name: product,
+      brand: d.brand || null,
+      end_time: d.endTime || null,
+      time: d.time || null,
+      // All form values for grade-specific parameters
+      fg_values: capturedFilled,
+      fg_susp_log: suspLog || [],
+      fg_formula_inputs: stateInputs,
+      fg_sieve_card_sample_times: (sieveCardSampleTimeByGrade[grade] || {}),
+      fg_sieve_card_bag_nos: (sieveCardBagNoByGrade[grade] || {}),
       updated_at: new Date().toISOString(),
       last_saved_at: new Date().toISOString(),
     }
@@ -1259,7 +1296,7 @@ export default function QualityCheck({ user }) {
         // (missing table / RLS / Realtime) is diagnosable in the console.
         if (error) console.warn('[QC Activity] live push failed:', error.message, error)
       })
-  }, [fgDraft, suspResult, userName])
+  }, [fgDraft, suspResult, userName, fgFormulaInputsByGrade, suspLog, sieveCardSampleTimeByGrade, sieveCardBagNoByGrade])
 
   // ── Live Wet/Dry Sieve readings → Google Sheet (qc_fg_sieve_readings) ──────
   // SEPARATE from Production → Activity (that is qc_activity_draft and stays
@@ -2707,15 +2744,30 @@ export default function QualityCheck({ user }) {
         const fgComputedResults = {}
         if (fgSulphurResult !== null) fgComputedResults['fg_sulphur'] = String(fgSulphurResult)
         if (fgBulkResult    !== null) fgComputedResults['fg_bulk']    = String(fgBulkResult)
+        // Add wetSieve and drySieve computed results from sieveResult state
+        if (sieveResult?.fg_wetSieve !== null && sieveResult?.fg_wetSieve !== undefined) {
+          fgComputedResults['fg_wetSieve'] = String(sieveResult.fg_wetSieve)
+        }
+        if (sieveResult?.fg_drySieve !== null && sieveResult?.fg_drySieve !== undefined) {
+          fgComputedResults['fg_drySieve'] = String(sieveResult.fg_drySieve)
+        }
+        
+        // Capture spec single fields (pH, Wettability) and persistent foaming params
+        // These are stored in fgDraft.values or fgDraft.valuesByDryer[dryer][grade]
+        const fgDryer = fgDraft.dryer || null
+        const fgGradeData = (fgDryer && (fgDraft.valuesByDryer || {})[fgDryer]) || {}
+        const currentGradeValues = fgGradeData[fgGrade] || fgDraft.values || {}
+        
         return {
           ...flatInputs,
           ...fgComputedResults,
+          ...currentGradeValues,  // Include all spec fields (pH, Wettability, Foaming params, Arsenic, etc.)
           date:          date || null,
           batch_no:      fgBatchNo || null,
           product:       fgSelected || null,
           grade:         uplGrade || null,
           dryer:         fgDryer || null,
-          tested_by:     testedBy || null,
+          tested_by:     testedBy || userName || 'Unknown',
           brand:         fgBrand || null,
           fg_susp:       suspTableObserved !== ''
             ? suspTableObserved
@@ -2730,6 +2782,11 @@ export default function QualityCheck({ user }) {
           fg_wetSieve_log:  Array.isArray(sieveLog.fg_wetSieve) ? sieveLog.fg_wetSieve : [],
           fg_drySieve_log:  Array.isArray(sieveLog.fg_drySieve) ? sieveLog.fg_drySieve : [],
           fg_formula_inputs: fgInputs,
+          ...uplValues,  // Capture TABLE_GRADES row parameters (Appearance, Arsenic Content, etc.)
+        }
+        
+        if (Object.keys(uplValues).length > 0) {
+          console.log('[FG Live] uplValues captured:', uplValues)
         }
       } else {
         // RM / IP: build from rmDraft / ipDraft state
@@ -2769,11 +2826,28 @@ export default function QualityCheck({ user }) {
     const date_   = String(values.date     || '').trim()
     const dryer_  = tab === 'fg' ? String(values.dryer || '').trim() : ''
     const material_ = tab === 'rm' ? String(values.material || '').trim() : ''
+    const grade_  = tab === 'fg' ? String(values.grade || '').trim() : ''
+    const product_ = tab === 'fg' ? String(values.product || '').trim() : ''
     
     console.log('[Push]', { tab, material: material_, batch: batchNo, date: date_ })
     
-    // Need at least batch_no OR date to be worth showing
-    if (!batchNo && !date_) return
+    // For FG: ALL 5 required fields must be filled (date, batch_no, grade, dryer, product)
+    // Otherwise, don't push
+    if (tab === 'fg') {
+      if (!batchNo || !date_ || !grade_ || !dryer_ || !product_) {
+        console.log('[FG Push] SKIPPED - missing required fields:', { 
+          batch_no: batchNo ? '✓' : '✗', 
+          date: date_ ? '✓' : '✗', 
+          grade: grade_ ? '✓' : '✗', 
+          dryer: dryer_ ? '✓' : '✗', 
+          product: product_ ? '✓' : '✗' 
+        })
+        return
+      }
+    } else {
+      // For RM/IP: need at least batch_no OR date
+      if (!batchNo && !date_) return
+    }
 
     const key = liveKey(tab, batchNo, date_, dryer_, material_)
 
@@ -2849,7 +2923,11 @@ export default function QualityCheck({ user }) {
               liveSigRef.current[key] = ''
               console.warn('[Push] Error:', error.message)
             } else {
-              console.log(`[RM Push] ✅ batch:${batchNo}, mat:${values.material}`)
+              if (tab === 'fg') {
+                console.log(`[FG Push] ✅ batch:${batchNo}, date:${date_}, product:${values.product}, grade:${values.grade}, dryer:${values.dryer}`)
+              } else {
+                console.log(`[RM Push] ✅ batch:${batchNo}, mat:${values.material}`)
+              }
             }
           })
       })
@@ -2999,7 +3077,94 @@ export default function QualityCheck({ user }) {
       return
     }
     
-    // FG/IP handled by other code (not modified here)
+    // ── FG/IP: Push to qc_live_draft ──
+    if (tab === 'fg' || tab === 'ip') {
+      const values = overrideValues || buildLiveValues(tab)
+      if (!values) return
+
+      const batchNo = String(values.batch_no || '').trim()
+      const date_   = String(values.date     || '').trim()
+      const dryer_  = tab === 'fg' ? String(values.dryer || '').trim() : ''
+      const material_ = tab === 'ip' ? '' : ''
+      
+      console.log('[Push]', { tab, batch: batchNo, date: date_ })
+      
+      // For FG: ALL 5 required fields must be filled (date, batch_no, grade, dryer, product)
+      // For IP: Need at least batch_no OR date
+      if (tab === 'fg') {
+        const grade_  = String(values.grade || '').trim()
+        const product_ = String(values.product || '').trim()
+        if (!batchNo || !date_ || !grade_ || !dryer_ || !product_) {
+          console.log('[FG Push] SKIPPED - missing required fields:', { 
+            batch_no: batchNo ? '✓' : '✗', 
+            date: date_ ? '✓' : '✗', 
+            grade: grade_ ? '✓' : '✗', 
+            dryer: dryer_ ? '✓' : '✗', 
+            product: product_ ? '✓' : '✗' 
+          })
+          return
+        }
+      } else if (tab === 'ip') {
+        // For IP: need at least batch_no OR date
+        if (!batchNo && !date_) return
+      }
+
+      // ── Ensure key identifying fields are included in values ──
+      // These are needed for Production Activity to display the row correctly
+      const valuesWithKeys = {
+        ...values,
+        date: values.date || date_ || null,
+        batch_no: values.batch_no || batchNo || null,
+        tested_by: values.tested_by || userName || 'Unknown',  // Always ensure tested_by has a value
+      }
+      
+      if (tab === 'fg') {
+        valuesWithKeys.dryer = values.dryer || dryer_ || 'ND1'
+        valuesWithKeys.grade = values.grade || 'normal'
+        valuesWithKeys.product = values.product || null
+      }
+
+      const row = {
+        uid: realUid,
+        tab,
+        batch_no: batchNo,
+        date:     date_,
+        grade:    tab === 'fg' ? String(values.grade || '').trim() : '',
+        material: material_,
+        product:  tab === 'fg' ? String(values.product || '').trim() : '',
+        values: valuesWithKeys,
+      }
+
+      try {
+        // Try insert first, if conflict then update
+        const { error: insertError } = await supabase
+          .from('qc_live_draft')
+          .insert([row])
+        
+        if (insertError) {
+          // Row exists, try update instead
+          console.log('[Push] Insert conflict, updating instead...')
+          const { error: updateError } = await supabase
+            .from('qc_live_draft')
+            .update(row)
+            .eq('uid', realUid)
+            .eq('tab', tab)
+            .eq('batch_no', batchNo)
+            .eq('date', date_)
+          
+          if (updateError) {
+            console.warn('[Push] Update Error:', updateError.message)
+          } else {
+            console.log(`[Push] ✅ ${tab}:${batchNo} (updated)`)
+          }
+        } else {
+          console.log(`[Push] ✅ ${tab}:${batchNo} (inserted)`)
+        }
+      } catch (err) {
+        console.error('[Push] EXCEPTION:', err.message)
+      }
+      return
+    }
   }
 
   // Debounce timer ref for RM auto-push
@@ -3555,8 +3720,28 @@ export default function QualityCheck({ user }) {
     // by this component instance — regardless of whether finalization succeeds.
     lastSavedSig.current = sig
 
-    // Mark as saved in Production → Activity.
-    markLiveSaved('fg', row)
+    // FG SAVE: Clean up the in-progress live row from qc_activity_draft after Save.
+    // The row in quality_control_records (the authoritative source) is now the
+    // single source of truth for this batch. Production → Activity will fetch from
+    // quality_control_records (saved) instead of qc_activity_draft (in-progress).
+    // This prevents duplicate rows in Production Activity: one from live push,
+    // one from saved. RM/IP are unaffected — they don't use qc_activity_draft.
+    const batchKey = (row.values?.batch_no || '').trim() || null
+    const dryerVal = row.values?.dryer || 'ND1'
+    const gradeVal = row.values?.grade || 'normal'
+    if (batchKey && dryerVal && gradeVal) {
+      supabase
+        .from('qc_activity_draft')
+        .delete()
+        .eq('dryer', dryerVal)
+        .eq('log_date', row.date)
+        .eq('grade', gradeVal)
+        .eq('batch_no', batchKey)
+        .then(({ error }) => {
+          if (error) console.warn('[QC Activity] cleanup after save failed:', error.message)
+          else console.log('[QC Activity] in-progress row cleaned up after save')
+        })
+    }
 
     // Email the Finished Goods report (.xlsx). Sent right after the authoritative
     // record is saved, independent of the shared-draft finalization below.
@@ -3931,13 +4116,14 @@ export default function QualityCheck({ user }) {
               <label className="qc-dropdown-label">Grade / ग्रेड</label>
               <select
                 className="qc-dropdown qc-grade-select"
-                value={uplGrade ?? 'normal'}
+                value={userSelectedGrade ? (uplGrade || '') : ''}
                 onChange={e => {
                   const v = e.target.value
                   // Each grade keeps its OWN values/uplValues/sieveLog bucket,
                   // so switching only changes which grade is active — the other
                   // grades' data is preserved and restored when you switch back.
-                  setUplGrade(v === 'normal' ? null : v)
+                  setUserSelectedGrade(true)
+                  setUplGrade(v === '' ? null : v)
                   // Clear only the TRANSIENT computed results (they recompute
                   // from the newly-active grade's inputs after remount).
                   setSieveResult({})
@@ -3946,6 +4132,7 @@ export default function QualityCheck({ user }) {
                   setResetKey(k => k + 1)
                 }}
               >
+                <option value="">— Select —</option>
                 <option value="normal">Normal</option>
                 <option value="export">UPL Export</option>
                 <option value="omri">UPL OMRI</option>
@@ -3972,14 +4159,16 @@ export default function QualityCheck({ user }) {
             <label className="qc-dropdown-label">Select Dryer / ड्रायर चुनें</label>
             <select
               className="qc-dropdown qc-dryer-select"
-              value={fgDryer}
+              value={userSelectedDryer ? (fgDryer || '') : ''}
               onChange={e => {
-                setFgDryer(e.target.value)
+                setUserSelectedDryer(true)
+                setFgDryer(e.target.value || null)
                 // Remount FormulaCalculator cards so their local input state
                 // reflects the newly-active dryer's values (prevents bleed-over).
                 setResetKey(k => k + 1)
               }}
             >
+              <option value="">— Select —</option>
               <option value="ND1">ND1</option>
               <option value="ND2">ND2</option>
             </select>

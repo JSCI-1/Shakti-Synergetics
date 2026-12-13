@@ -697,9 +697,10 @@ export default function ProductionActivity() {
             tab: r.tab,
             batch_no: r.batch_no || values.batch_no || '',
             date: r.date || values.date || '',
-            dryer: r.product || values.dryer || '',  // FG dryer stored in product column
+            dryer: values.dryer || '',  // FG dryer comes from values
             grade: r.grade || values.grade || '',
             material: r.material || values.material || '',  // RM material
+            product: r.product || values.product || '',  // FG product
             values: values,
             saved: r.saved_at ? true : false,
             saved_at: r.saved_at,
@@ -978,7 +979,7 @@ export default function ProductionActivity() {
                       <td style={{ padding: '7px 10px' }}>{r.batch_no || v.batch_no || '—'}</td>
                       <td style={{ padding: '7px 10px' }}>{v.date ? formatDate(v.date) : (r.date ? formatDate(r.date) : '—')}</td>
                       <td style={{ padding: '7px 10px' }}>{gradeOrMaterial}</td>
-                      <td style={{ padding: '7px 10px' }}>{v.tested_by || '—'}</td>
+                      <td style={{ padding: '7px 10px' }}>{v.tested_by}</td>
                       <td style={{ padding: '7px 10px', whiteSpace: 'nowrap' }}>{displayTime ? stamp12hr(displayTime) : '—'}</td>
                       <td style={{ padding: '7px 10px', whiteSpace: 'nowrap', color: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? '#c0392b' : '#555', fontWeight: remainingMs !== null && remainingMs < 60 * 60 * 1000 ? 600 : 400 }}>
                         {remainingMs !== null ? formatRemaining(remainingMs) : '—'}
@@ -1185,7 +1186,7 @@ export default function ProductionActivity() {
                   <div style={{ fontSize: '12px', color: '#888', marginTop: '4px' }}>
                     {isSaved ? '✅ Saved Record' : '✏️ Live — Still Being Filled'}
                     {' · Last Update: '}{displayTime ? stamp12hr(displayTime) : '—'}
-                    {' · Tested By: '}{v.tested_by || '—'}
+                    {' · Tested By: '}{v.tested_by}
                   </div>
                 </div>
                 <button
