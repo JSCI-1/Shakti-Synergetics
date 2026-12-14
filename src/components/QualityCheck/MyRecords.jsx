@@ -660,7 +660,7 @@ function ReadonlyMillTable({ millRows }) {
                 <td className="qc-ip-mill-name">{row.mill || '—'}</td>
                 <td className="qc-ip-mill-td">{row.br || '—'}</td>
                 <td className="qc-ip-mill-susp">
-                  {row.susp !== undefined && row.susp !== null ? row.susp : '—'}
+                  {row.suspensionResult !== undefined && row.suspensionResult !== null ? row.suspensionResult : (row.susp !== undefined && row.susp !== null ? row.susp : '—')}
                 </td>
                 <td className="qc-ip-mill-td">{row.flowRate || '—'}</td>
                 <td className="qc-ip-mill-td">{row.pass || '—'}</td>

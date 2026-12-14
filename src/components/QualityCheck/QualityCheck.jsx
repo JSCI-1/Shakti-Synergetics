@@ -693,6 +693,7 @@ export default function QualityCheck({ user }) {
     batchNo: '', time: '',
     brand: '',
     millRows: emptyMillRows(), suspInputs: {}, suspCardMill: IP_MILLS[0],
+    formulaInputs: {},  // { [formulaId]: { [varKey]: val } } — Moisture, Sulphur, etc.
     // Persisted per-field timestamp bookkeeping (survives reload; cleared on
     // Reset). tsMap: { [fieldKey]: ISO } is the authoritative entry/change time
     // for each field; savedValues: { [fieldKey]: normalizedString } is the last
@@ -1074,6 +1075,7 @@ export default function QualityCheck({ user }) {
 
   // ── resetKey for FormulaCalculator remounting ──
   const [resetKey, setResetKey] = useState(0)
+  const [suspResetKey, setSuspResetKey] = useState(0)  // For Suspensibility card reset
   const [userSelectedDryer, setUserSelectedDryer] = useState(false)  // track if user explicitly selected dryer in this session
   const [userSelectedGrade, setUserSelectedGrade] = useState(false)  // track if user explicitly selected grade in this session
 
@@ -2809,6 +2811,55 @@ export default function QualityCheck({ user }) {
         if (tab === 'rm') {
           console.log('[RM Live]', { batch: result.batch_no, material: result.material, fields: Object.keys(rmValuesForMaterial).length })
         }
+        // For IP: capture ALL formula inputs from d.values (moisture, sulphur, etc) + suspInputs
+        if (tab === 'ip') {
+          // First, spread all d.values which should have moisture__W, sulphur__N, sulphur__BR, sulphur__W, etc.
+          // This is the main container for ALL IP test data
+          const ipValues = { ...(d.values || {}) }
+          
+          // Also capture formula inputs stored separately (Moisture, Sulphur)
+          const formulaInputs = d.formulaInputs || {}
+          Object.entries(formulaInputs).forEach(([formulaId, vars]) => {
+            if (vars && typeof vars === 'object') {
+              Object.entries(vars).forEach(([varKey, val]) => {
+                if (val !== undefined && val !== null && val !== '') {
+                  // Store as formula__varKey format: moisture__W, sulphur__N, etc.
+                  ipValues[`${formulaId}__${varKey}`] = val
+                }
+              })
+            }
+          })
+          
+          // Also add suspInputs explicitly in case they're stored separately
+          const suspInputs = d.suspInputs || {}
+          Object.entries(suspInputs).forEach(([key, val]) => {
+            if (val !== undefined && val !== null && val !== '') {
+              // Store with formula ID format so enrichIpValuesWithResults can compute it
+              ipValues[`suspensibility__${key}`] = val
+            }
+          })
+          
+          // Merge ipValues back into result
+          Object.assign(result, ipValues)
+          
+          // Add millRows data
+          if (Array.isArray(d.millRows) && d.millRows.length > 0) {
+            result.ip_mill_rows = d.millRows
+          }
+          // Add suspCardMill
+          if (d.suspCardMill) {
+            result.ip_susp_card_mill = d.suspCardMill
+          }
+          
+          console.log('[IP Live] Captured:', { 
+            batch: result.batch_no, 
+            dValuesAll: Object.keys(d.values || {}).sort(),
+            formulaInputs: Object.keys(formulaInputs).sort(),
+            suspInputs: Object.keys(suspInputs), 
+            millRows: (d.millRows || []).length,
+            totalResultKeys: Object.keys(result).length 
+          })
+        }
         return result
       }
     } catch (e) {
@@ -2832,7 +2883,8 @@ export default function QualityCheck({ user }) {
     console.log('[Push]', { tab, material: material_, batch: batchNo, date: date_ })
     
     // For FG: ALL 5 required fields must be filled (date, batch_no, grade, dryer, product)
-    // Otherwise, don't push
+    // For RM: need at least batch_no OR date
+    // For IP: BOTH batch_no AND date required
     if (tab === 'fg') {
       if (!batchNo || !date_ || !grade_ || !dryer_ || !product_) {
         console.log('[FG Push] SKIPPED - missing required fields:', { 
@@ -2844,8 +2896,17 @@ export default function QualityCheck({ user }) {
         })
         return
       }
+    } else if (tab === 'ip') {
+      // For IP: need BOTH batch_no AND date
+      if (!batchNo || !date_) {
+        console.log('[IP Push] SKIPPED - missing batch_no or date:', { 
+          batch_no: batchNo ? '✓' : '✗', 
+          date: date_ ? '✓' : '✗' 
+        })
+        return
+      }
     } else {
-      // For RM/IP: need at least batch_no OR date
+      // For RM: need at least batch_no OR date
       if (!batchNo && !date_) return
     }
 
@@ -3090,7 +3151,8 @@ export default function QualityCheck({ user }) {
       console.log('[Push]', { tab, batch: batchNo, date: date_ })
       
       // For FG: ALL 5 required fields must be filled (date, batch_no, grade, dryer, product)
-      // For IP: Need at least batch_no OR date
+      // For IP: BOTH batch_no AND date required
+      // For RM: Need at least batch_no OR date
       if (tab === 'fg') {
         const grade_  = String(values.grade || '').trim()
         const product_ = String(values.product || '').trim()
@@ -3105,7 +3167,47 @@ export default function QualityCheck({ user }) {
           return
         }
       } else if (tab === 'ip') {
-        // For IP: need at least batch_no OR date
+        // For IP: need BOTH batch_no AND date PLUS at least one QC value (not just metadata)
+        if (!batchNo || !date_) {
+          console.log('[IP Push] SKIPPED - missing batch_no or date:', { 
+            batch_no: batchNo ? '✓' : '✗', 
+            date: date_ ? '✓' : '✗' 
+          })
+          return
+        }
+        
+        // Check if there's actual QC data (excluding tested_by and other metadata)
+        const hasQcData = Object.entries(values).some(([key, val]) => {
+          // Skip metadata fields
+          if (['tested_by', 'batch_no', 'date', 'time', 'brand', 'supplier_name', 'invoice_no', 'ip_susp_card_mill', 'material'].includes(key)) return false
+          
+          // Skip empty/undefined values
+          if (val === undefined || val === null) return false
+          
+          // For ip_mill_rows array: check if any mill has BR or other data
+          if (key === 'ip_mill_rows' && Array.isArray(val)) {
+            return val.some(row => {
+              if (!row || typeof row !== 'object') return false
+              // Check if mill row has any QC data (br, suspension, flowRate, pass, etc)
+              return row.br || row.suspension || row.suspensionResult || row.flowRate || row.pass
+            })
+          }
+          
+          // For empty strings, skip
+          if (typeof val === 'string' && val.trim() === '') return false
+          
+          // If we reach here, there's a non-empty value = has QC data
+          return true
+        })
+        
+        console.log('[IP Push] QC Data Check:', { hasQcData, valuesKeys: Object.keys(values) })
+        
+        if (!hasQcData) {
+          console.log('[IP Push] SKIPPED - no QC data (only metadata filled)')
+          return
+        }
+      } else if (tab === 'rm') {
+        // For RM: need at least batch_no OR date
         if (!batchNo && !date_) return
       }
 
@@ -3144,6 +3246,7 @@ export default function QualityCheck({ user }) {
         if (insertError) {
           // Row exists, try update instead
           console.log('[Push] Insert conflict, updating instead...')
+          console.log('[Push] Data being sent - values keys:', Object.keys(row.values || {}).sort())
           const { error: updateError } = await supabase
             .from('qc_live_draft')
             .update(row)
@@ -3862,6 +3965,69 @@ export default function QualityCheck({ user }) {
   }
 
   function renderIP() {
+    // Derive variables from ipDraft
+    const suspCardMill = ipDraft.suspCardMill || (IP_MILLS && IP_MILLS[0]) || 'V1'
+    const setSuspCardMill = (val) => setIpDraft(p => ({ ...p, suspCardMill: val }))
+    
+    const suspInputs = getIpFormulaInputs('suspensibility') || {}
+    
+    const ipMillRows = ipDraft.millRows || []
+    const setIpMillCell = (idx, field, val) => {
+      setIpDraft(p => ({
+        ...p,
+        millRows: p.millRows.map((row, i) =>
+          i === idx ? { ...row, [field]: val } : row
+        )
+      }))
+    }
+    
+    // Helper to update individual suspensibility inputs
+    const setSuspInput = (key, val) => {
+      setIpFormulaInputs('suspensibility', {
+        ...suspInputs,
+        [key]: val
+      })
+    }
+    
+    // Copy Suspensibility BR to mill and clear form
+    const copySuspToMill = () => {
+      if (!suspCardMill || !suspInputs.BR) return
+      
+      // Find the mill row index
+      const millIndex = ipDraft.millRows.findIndex(r => r.mill === suspCardMill)
+      if (millIndex === -1) return
+      
+      // Calculate the suspension result NOW before clearing
+      const suspResult = computeRowSusp(suspInputs.BR, suspInputs)
+      
+      // Update the mill row with BR value AND the calculated Suspension result
+      setIpDraft(p => ({
+        ...p,
+        millRows: p.millRows.map((row, idx) => 
+          idx === millIndex 
+            ? { 
+                ...row, 
+                br: suspInputs.BR,
+                suspensionResult: suspResult  // STORE the result permanently
+              }
+            : row
+        )
+      }))
+      
+      // Clear suspensibility formula inputs in state - set each to undefined
+      setIpFormulaInputs('suspensibility', {
+        sulphurContent: undefined,
+        sampleWeight: undefined,
+        N: undefined,
+        BR: undefined
+      })
+      
+      // Remount the Suspensibility FormulaCalculator to clear its local state
+      setSuspResetKey(k => k + 1)
+      
+      console.log('[IP Mill] Copied BR and Suspension to', suspCardMill, '- Cleared formula inputs')
+    }
+
     const test = IN_PROCESS.find(t => t.id === ipSelected)
     const ipLabel = test ? (ipBrand ? `${test.label} – ${ipBrand}` : test.label) : ''
     return (
@@ -3873,7 +4039,7 @@ export default function QualityCheck({ user }) {
         {IN_PROCESS_PINNED.map(item =>
           item.tests.map(f => (
             <FormulaCalculator
-              key={f.id}
+              key={`${f.id}-${f.id === 'suspensibility' ? suspResetKey : 0}`}
               formula={f}
               storedInputs={getIpFormulaInputs(f.id)}
               onInputsChange={next => setIpFormulaInputs(f.id, next)}
@@ -3899,7 +4065,7 @@ export default function QualityCheck({ user }) {
             <div className="qc-mat-title">{ipLabel}</div>
             {test.tests.map(f => (
               <FormulaCalculator
-                key={f.id}
+                key={`${f.id}-${f.id === 'suspensibility' ? suspResetKey : resetKey}`}
                 formula={f}
                 storedInputs={getIpFormulaInputs(f.id)}
                 onInputsChange={next => setIpFormulaInputs(f.id, next)}
@@ -3948,7 +4114,8 @@ export default function QualityCheck({ user }) {
             </thead>
             <tbody>
               {ipMillRows.map((row, idx) => {
-                const suspVal = computeRowSusp(row.br, suspInputs)
+                // Use stored suspension result, not computed one
+                const suspVal = row.suspensionResult !== undefined ? row.suspensionResult : null
                 return (
                   <tr key={row.mill}>
                     <td className="qc-ip-mill-name">{row.mill}</td>

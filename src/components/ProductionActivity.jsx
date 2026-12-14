@@ -835,8 +835,38 @@ export default function ProductionActivity() {
   }
   const gradeLabel = g => GRADE_LABELS[g] || (g || 'Normal')
 
+  // Helper: check if IP record has actual QC data (not just metadata)
+  const hasIpQcData = (values) => {
+    if (!values || typeof values !== 'object') return false
+    // Iterate through all keys in values
+    // Skip: tested_by, batch_no, date, time, brand, dryer (metadata fields)
+    // If any other key has a non-empty value, it means there's QC data
+    for (const [key, val] of Object.entries(values)) {
+      if (!key) continue
+      // Skip metadata fields
+      if (['tested_by', 'batch_no', 'date', 'time', 'brand', 'dryer'].includes(key)) continue
+      // Skip empty/undefined values
+      if (val === undefined || val === null || val === '') continue
+      // If we reach here, there's a non-empty value (QC data)
+      return true
+    }
+    return false
+  }
+
+  // Filter IP records: only show if Date + Batch No. + at least one QC value are filled
+  const qcFiltered = qcRows.filter(r => {
+    if (r.tab !== 'ip') return true  // No filter for RM and FG
+    // For IP: check if Date and Batch No. are filled
+    const hasDate = r.date && String(r.date).trim() !== ''
+    const hasBatchNo = r.batch_no && String(r.batch_no).trim() !== ''
+    // Check if there's actual QC data
+    const hasQcData = hasIpQcData(r.values)
+    // Only include if all three conditions are met
+    return hasDate && hasBatchNo && hasQcData
+  })
+
   // Sort: unsaved (live) first, then saved; within each group newest updated_at first
-  const qcSorted = [...qcRows].sort((a, b) => {
+  const qcSorted = [...qcFiltered].sort((a, b) => {
     if (a.saved !== b.saved) return a.saved ? 1 : -1
     return new Date(b.updated_at) - new Date(a.updated_at)
   })
