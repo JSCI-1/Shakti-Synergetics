@@ -3156,6 +3156,7 @@ export default function QualityCheck({ user }) {
       if (tab === 'fg') {
         const grade_  = String(values.grade || '').trim()
         const product_ = String(values.product || '').trim()
+        console.log('[FG Push] Required fields check:', { batchNo, date_, grade_: grade_, dryer_: dryer_, product_: product_ })
         if (!batchNo || !date_ || !grade_ || !dryer_ || !product_) {
           console.log('[FG Push] SKIPPED - missing required fields:', { 
             batch_no: batchNo ? '✓' : '✗', 
@@ -3164,6 +3165,35 @@ export default function QualityCheck({ user }) {
             dryer: dryer_ ? '✓' : '✗', 
             product: product_ ? '✓' : '✗' 
           })
+          return
+        }
+        
+        // Check if there's actual QC data (excluding tested_by and other metadata)
+        // For FG: only count fg_moisture, fg_sulphur, fg_sieve (the actual test results)
+        const hasQcData = Object.entries(values).some(([key, val]) => {
+          // Skip ALL metadata and log fields
+          if (['tested_by', 'batch_no', 'date', 'dryer', 'product', 'grade', 'time', 'brand', 'fg_susp_sample_time', 'fg_susp_bag_no'].includes(key)) return false
+          if (key.includes('_log') || key.includes('_formula_inputs')) return false
+          
+          // Skip empty/undefined values
+          if (val === undefined || val === null || val === '') return false
+          if (typeof val === 'string' && val.trim() === '') return false
+          if (Array.isArray(val) && val.length === 0) return false
+          
+          // If it's not in the metadata and not empty, it's QC data
+          // (e.g., fg_moisture, fg_sulphur, fg_drySieve, fg_wetSieve, fg_susp, etc.)
+          return true
+        })
+        
+        console.log('[FG Push] QC Data Check:', { hasQcData, valuesKeys: Object.keys(values), dataKeys: Object.entries(values).filter(([k, v]) => {
+          if (['tested_by', 'batch_no', 'date', 'dryer', 'product', 'grade', 'time', 'brand', 'fg_susp_sample_time', 'fg_susp_bag_no'].includes(k)) return false
+          if (k.includes('_log') || k.includes('_formula_inputs')) return false
+          if (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0)) return false
+          return true
+        }).map(([k, v]) => k) })
+        
+        if (!hasQcData) {
+          console.log('[FG Push] SKIPPED - no QC data (only metadata filled)')
           return
         }
       } else if (tab === 'ip') {

@@ -853,16 +853,51 @@ export default function ProductionActivity() {
     return false
   }
 
-  // Filter IP records: only show if Date + Batch No. + at least one QC value are filled
+  // Helper: check if FG record has actual QC data (not just metadata)
+  const hasFgQcData = (values) => {
+    if (!values || typeof values !== 'object') return false
+    for (const [key, val] of Object.entries(values)) {
+      if (!key) continue
+      // Skip FG metadata fields
+      if (['tested_by', 'batch_no', 'date', 'dryer', 'product', 'grade', 'time', 'brand', 'fg_susp_sample_time', 'fg_susp_bag_no'].includes(key)) continue
+      if (val === undefined || val === null || val === '') continue
+      // For arrays, check if they have actual content
+      if (Array.isArray(val)) {
+        if (val.length === 0) continue
+        // If array has objects, check if any have non-empty values
+        if (typeof val[0] === 'object') {
+          const hasContent = val.some(item => {
+            if (!item || typeof item !== 'object') return false
+            return Object.values(item).some(v => v !== '' && v !== null && v !== undefined)
+          })
+          if (!hasContent) continue
+        }
+      }
+      return true
+    }
+    return false
+  }
+
+  // Filter records: only show complete ones
+  // For IP: Date + Batch No. + at least one QC value
+  // For FG: Date + Batch No. + Grade + Dryer + Product + at least one QC value
   const qcFiltered = qcRows.filter(r => {
-    if (r.tab !== 'ip') return true  // No filter for RM and FG
-    // For IP: check if Date and Batch No. are filled
-    const hasDate = r.date && String(r.date).trim() !== ''
-    const hasBatchNo = r.batch_no && String(r.batch_no).trim() !== ''
-    // Check if there's actual QC data
-    const hasQcData = hasIpQcData(r.values)
-    // Only include if all three conditions are met
-    return hasDate && hasBatchNo && hasQcData
+    if (r.tab === 'ip') {
+      const hasDate = r.date && String(r.date).trim() !== ''
+      const hasBatchNo = r.batch_no && String(r.batch_no).trim() !== ''
+      const hasQcData = hasIpQcData(r.values)
+      return hasDate && hasBatchNo && hasQcData
+    } else if (r.tab === 'fg') {
+      const values = r.values || {}
+      const hasDate = r.date && String(r.date).trim() !== ''
+      const hasBatchNo = r.batch_no && String(r.batch_no).trim() !== ''
+      const hasGrade = values.grade && String(values.grade).trim() !== ''
+      const hasDryer = values.dryer && String(values.dryer).trim() !== ''
+      const hasProduct = values.product && String(values.product).trim() !== ''
+      const hasQcData = hasFgQcData(values)
+      return hasDate && hasBatchNo && hasGrade && hasDryer && hasProduct && hasQcData
+    }
+    return true  // No filter for RM
   })
 
   // Sort: unsaved (live) first, then saved; within each group newest updated_at first
