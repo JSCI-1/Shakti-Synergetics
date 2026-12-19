@@ -1094,6 +1094,7 @@ export default function QualityCheck({ user }) {
   // press so the next reading starts with blank fields.
   const [moistureSampleTime, setMoistureSampleTime] = useState('')
   const [moistureBagNo, setMoistureBagNo]           = useState('')
+  const [moistureRemark, setMoistureRemark]         = useState('')
   // Per sieve test: { fg_wetSieve: { sampleTime, bagNo }, fg_drySieve: { ... } }
   const [sieveSampleInputs, setSieveSampleInputs]   = useState({})
   const getSieveSampleTime = (testId) => (sieveSampleInputs[testId] || {}).sampleTime || ''
@@ -4706,6 +4707,7 @@ export default function QualityCheck({ user }) {
                 result: String(mVal), time, isoTime: nowIso,
                 sampleTime: moistureSampleTime || null,
                 bagNo: moistureBagNo || null,
+                remark: moistureRemark || null,
               }
               // Pass/Fail status stored on the reading for UPL Export / OMRI ONLY
               // (so the Google Sheet prints it beside the value). Other grades
@@ -4718,6 +4720,7 @@ export default function QualityCheck({ user }) {
               setVal(test.id, '')
               setMoistureSampleTime('')
               setMoistureBagNo('')
+              setMoistureRemark('')
               // Live push the full updated list (state update is async → pass override).
               const newLog = [ ...(moistureLog || []), entry ]
               // Live push to Production → Activity immediately with the fresh log
@@ -4773,6 +4776,14 @@ export default function QualityCheck({ user }) {
                         value={moistureBagNo}
                         onChange={e => setMoistureBagNo(e.target.value)}
                       />
+                      <label className="qc-record-meta-label">Remark</label>
+                      <input
+                        type="text"
+                        className="qc-record-meta-input"
+                        placeholder="e.g. Delayed due to..."
+                        value={moistureRemark}
+                        onChange={e => setMoistureRemark(e.target.value)}
+                      />
                       <button
                         type="button"
                         className="qc-sieve-apply-btn"
@@ -4801,6 +4812,7 @@ export default function QualityCheck({ user }) {
                               {(uplGrade === 'export' || uplGrade === 'omri') && <th>Status</th>}
                               <th>Sample Time</th>
                               <th>Bag No.</th>
+                              <th>Remark</th>
                               <th>Time</th>
                               <th></th>
                             </tr>
@@ -4824,6 +4836,7 @@ export default function QualityCheck({ user }) {
                                 )}
                                 <td>{e.sampleTime || '—'}</td>
                                 <td>{e.bagNo || '—'}</td>
+                                <td title={e.remark || ''}>{e.remark || '—'}</td>
                                 <td>{e.time}</td>
                                 <td>
                                   <button type="button" className="qc-sieve-log-del"

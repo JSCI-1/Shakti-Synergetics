@@ -3902,6 +3902,9 @@ function buildFgMoistureStack_(vals, tsMap, kind) {
     // Per-reading sample identity (entered on the website Record bar).
     if (sTime !== '') mParts.push('Sample: ' + sTime);
     if (bagNo !== '') mParts.push('Bag: ' + bagNo);
+    // Remark — reason for delay (entered on the website Record bar).
+    var remark = coalesce_(e.remark);
+    if (remark !== '') mParts.push('Remark: ' + remark);
     values.push(mParts.join('  '));
     // ALWAYS render from the ISO moment in IST (see buildFgSieveStack_ note).
     var iso = (tsMap && tsMap[valueKey + '_reading_' + no]) ? tsMap[valueKey + '_reading_' + no]

@@ -319,6 +319,7 @@ function ReadonlyMoisture({ values, uplGrade }) {
                     {(uplGrade === 'export' || uplGrade === 'omri') && <th>Status</th>}
                     <th>Sample Time</th>
                     <th>Bag No.</th>
+                    <th>Remark</th>
                     <th>Time</th>
                   </tr>
                 </thead>
@@ -340,6 +341,7 @@ function ReadonlyMoisture({ values, uplGrade }) {
                         )}
                         <td>{e.sampleTime || '—'}</td>
                         <td>{e.bagNo || '—'}</td>
+                        <td title={e.remark || ''}>{e.remark || '—'}</td>
                         <td>{e.time}</td>
                       </tr>
                     )
