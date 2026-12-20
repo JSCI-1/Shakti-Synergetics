@@ -624,6 +624,225 @@ export default function SlurryOperator() {
       clearMillFlowTs()
       clearMillAmpTs()
       clearMillBeadsTs()
+      
+      // Store half report (Sand Milling data) for later email
+      await storeHalfReport(submittedDate, millsWithTs, form)
+      
+      // Send report email asynchronously (don't block the success toast)
+      setTimeout(() => sendSlurryReportEmail(submittedDate), 500)
+    }
+  }
+
+  // ── Store half report (Sand Milling data) ──
+  async function storeHalfReport(date, millsWithTs, formData) {
+    try {
+      const { error } = await supabase
+        .from('slurry_half_report')
+        .upsert({
+          date: date,
+          operator_id: uid,
+          job_card_data: {
+            date: date,
+            shift: formData.shift,
+            operator_name: formData.operator_name,
+            supervisor: formData.supervisor,
+            manager: formData.manager,
+            mills: millsWithTs,
+          },
+          updated_at: new Date().toISOString(),
+        }, { onConflict: 'date' })
+      
+      if (error) {
+        console.warn('[slurry-half-report] Failed to store half report:', error)
+      } else {
+        console.log('[slurry-half-report] Half report stored for date:', date)
+      }
+    } catch (e) {
+      console.warn('[slurry-half-report] Error storing half report:', e)
+    }
+  }
+
+  // ── Fetch half report (Sand Milling data) ──
+  async function fetchHalfReport(date) {
+    try {
+      const { data, error } = await supabase
+        .from('slurry_half_report')
+        .select('job_card_data')
+        .eq('date', date)
+        .maybeSingle()
+      
+      if (error) {
+        console.warn('[slurry-half-report] Failed to fetch half report:', error)
+        return null
+      }
+      return data?.job_card_data || null
+    } catch (e) {
+      console.warn('[slurry-half-report] Error fetching half report:', e)
+      return null
+    }
+  }
+
+  // ── Build COMPLETE report (Sand Milling + Motor Status) ──
+  async function buildCompleteReport(millsDate, motorRunningDate) {
+    const ops = []
+    ops.push({ op: 'banner', text: 'SLURRY OPERATOR REPORT' })
+    ops.push({ op: 'blank' })
+    
+    // Fetch half report (Sand Milling data)
+    const halfReport = await fetchHalfReport(millsDate)
+    
+    // Header info
+    const headerPairs = []
+    if (halfReport) {
+      headerPairs.push(['Sand Milling Date', isoToDMY(millsDate)])
+      headerPairs.push(['Shift', halfReport.shift || ''])
+      headerPairs.push(['Operator', halfReport.operator_name || ''])
+      headerPairs.push(['Supervisor', halfReport.supervisor || ''])
+      headerPairs.push(['Manager', halfReport.manager || ''])
+    }
+    if (motorRunningDate && motorRunningDate !== millsDate) {
+      headerPairs.push(['Motor Running Date', isoToDMY(motorRunningDate)])
+    } else if (motorRunningDate) {
+      headerPairs.push(['Date', isoToDMY(motorRunningDate)])
+    }
+    headerPairs.push(['Checked By', motorForm.checked_by || ''])
+    
+    ops.push({ op: 'info', pairs: headerPairs })
+    ops.push({ op: 'blank' })
+    
+    // Sand Milling Section
+    if (halfReport?.mills) {
+      ops.push({ op: 'title', text: 'SAND MILLING DETAILS', span: 5 })
+      ops.push({
+        op: 'head',
+        cols: ['Mill No.', 'Flow Rate (L/Sec)', 'Current Amp', 'Zirconia Beads (kg)', 'Remarks'],
+      })
+      
+      for (const mill of halfReport.mills) {
+        let flowDisplay = ''
+        for (const flow of mill.flow_rates) {
+          if (flow.value) {
+            flowDisplay += `${flow.value} L/Sec\n${flow.timestamp || ''}\n\n`
+          }
+        }
+        ops.push({
+          op: 'row',
+          cols: [mill.mill, flowDisplay.trim() || '', mill.current_amp || '', mill.zirconia_beads || '', mill.remarks || ''],
+        })
+      }
+      ops.push({ op: 'blank' })
+    }
+    
+    // Motor Status Section
+    ops.push({ op: 'title', text: 'MOTOR AMP STATUS', span: 5 })
+    ops.push({ op: 'head', cols: ['Motor Name', 'HP', 'Amp Reading', 'Status', 'Timestamp'] })
+    
+    for (let mi = 0; mi < SLURRY_MOTORS.length; mi++) {
+      const motor = SLURRY_MOTORS[mi]
+      const entry = motorForm.motors[mi]
+      const ts = motorRowTs[mi] || entry?.timestamp || ''
+      const status = entry?.stop === 'STOP' ? 'Stop' : entry?.stop === 'OK' ? 'OK' : ''
+      ops.push({
+        op: 'row',
+        cols: [motor.name, String(motor.hp), entry?.amp || '', status, ts || ''],
+      })
+    }
+    
+    if (motorForm.remark) {
+      ops.push({ op: 'blank' })
+      ops.push({ op: 'info', pairs: [['Remark', motorForm.remark]] })
+    }
+    
+    return ops
+  }
+
+  // ── Build SAND MILLING ONLY report (for Job Card save) ──
+  async function buildSandMillingReport(halfReport) {
+    const ops = []
+    ops.push({ op: 'banner', text: 'SLURRY OPERATOR JOB CARD REPORT' })
+    ops.push({ op: 'blank' })
+    
+    // Header info
+    const headerPairs = []
+    if (halfReport) {
+      headerPairs.push(['Date', isoToDMY(halfReport.date)])
+      headerPairs.push(['Shift', halfReport.shift || ''])
+      headerPairs.push(['Operator', halfReport.operator_name || ''])
+      headerPairs.push(['Supervisor', halfReport.supervisor || ''])
+      headerPairs.push(['Manager', halfReport.manager || ''])
+    }
+    
+    ops.push({ op: 'info', pairs: headerPairs })
+    ops.push({ op: 'blank' })
+    
+    // Sand Milling Section
+    if (halfReport?.mills) {
+      ops.push({ op: 'title', text: 'SAND MILLING DETAILS', span: 5 })
+      ops.push({
+        op: 'head',
+        cols: ['Mill No.', 'Flow Rate (L/Sec)', 'Current Amp', 'Zirconia Beads (kg)', 'Remarks'],
+      })
+      
+      for (const mill of halfReport.mills) {
+        let flowDisplay = ''
+        for (const flow of mill.flow_rates) {
+          if (flow.value) {
+            flowDisplay += `${flow.value}\n${flow.timestamp || ''}\n\n`
+          }
+        }
+        ops.push({
+          op: 'row',
+          cols: [mill.mill, flowDisplay.trim() || '', mill.current_amp || '', mill.zirconia_beads || '', mill.remarks || ''],
+        })
+      }
+    }
+    
+    return ops
+  }
+
+  // ── Send Slurry Operator report email (triggered from Job Card save) ──
+  async function sendSlurryReportEmail(date) {
+    try {
+      // 1. Fetch sand milling data from slurry_half_report
+      const halfReport = await fetchHalfReport(date)
+      if (!halfReport || !halfReport.mills) {
+        console.warn('[sendSlurryReportEmail] No sand milling data found for date:', date)
+        return
+      }
+      
+      // 2. Build report ops array (ONLY Sand Milling Details)
+      const ops = await buildSandMillingReport(halfReport)
+      
+      // 3. Create dedup key (unique identifier to prevent duplicate emails)
+      const dedupKey = `slurry-job-${date.replace(/-/g, '')}`
+      
+      // 4. Create summary pairs for email body
+      const summary = [
+        ['Date', isoToDMY(date)],
+        ['Operator', halfReport.operator_name || ''],
+        ['Shift', halfReport.shift || ''],
+        ['Supervisor', halfReport.supervisor || ''],
+        ['Manager', halfReport.manager || ''],
+      ]
+      
+      // 5. Call the send-slurry-email edge function
+      const supabaseUrl = process.env.REACT_APP_SUPABASE_URL || 'https://supabase.co'
+      const response = await fetch(`${supabaseUrl}/functions/v1/send-slurry-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dedup_key: dedupKey,
+          subject: `Slurry Operator Job Card Report – ${isoToDMY(date)}`,
+          file_name: `Slurry_Report_${date}.xlsx`,
+          summary: summary,
+          ops: ops,
+        }),
+      })
+      
+      const result = await response.json()
+      console.log('[sendSlurryReportEmail] Report sent successfully:', result)
+    } catch (err) {
+      console.error('[sendSlurryReportEmail] Error sending report:', err)
     }
   }
 
