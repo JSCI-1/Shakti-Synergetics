@@ -212,13 +212,56 @@ function computeProdPart(bags, qty) {
 // Total Production of the Day (kg) = fine powder + crust(papadi) + startup +
 // packed production. Returns a number (sum of the parsed parts; blanks = 0).
 function computeTotalProduction(form) {
-  var parts = ['fine_powder', 'crust_papadi', 'startup', 'packed_production']
   var sum = 0
   var any = false
-  parts.forEach(function (k) {
-    var n = parseFloat(form[k])
-    if (Number.isFinite(n)) { sum += n; any = true }
-  })
+
+  // Helper to parse a value safely
+  var parseNum = function (v) {
+    if (v === null || v === undefined || v === '') return NaN
+    var n = parseFloat(v)
+    return isNaN(n) ? NaN : n
+  }
+
+  // Always add fine_powder and crust_papadi (non-split parts)
+  var finePowder = parseNum(form.fine_powder)
+  if (Number.isFinite(finePowder)) { sum += finePowder; any = true }
+
+  var crustPapadi = parseNum(form.crust_papadi)
+  if (Number.isFinite(crustPapadi)) { sum += crustPapadi; any = true }
+
+  // NEW LOGIC: Check if split rows exist and have values
+  // Split Startup rows
+  var startupSplit25 = parseNum(form.startup_25)
+  var startupSplit50 = parseNum(form.startup_50)
+  var hasStartupSplit = Number.isFinite(startupSplit25) || Number.isFinite(startupSplit50)
+
+  // Split Packed Production rows
+  var packedSplit25 = parseNum(form.packed_production_25)
+  var packedSplit50 = parseNum(form.packed_production_50)
+  var hasPackedSplit = Number.isFinite(packedSplit25) || Number.isFinite(packedSplit50)
+
+  // Legacy combined fields
+  var startupLegacy = parseNum(form.startup)
+  var packedLegacy = parseNum(form.packed_production)
+
+  // PRIORITY: Use split rows if they have any data
+  // If split rows exist, sum them (ignore legacy combined fields to avoid double-counting)
+  if (hasStartupSplit) {
+    if (Number.isFinite(startupSplit25)) { sum += startupSplit25; any = true }
+    if (Number.isFinite(startupSplit50)) { sum += startupSplit50; any = true }
+  } else if (Number.isFinite(startupLegacy)) {
+    // Fallback: use legacy startup only if no split data exists
+    sum += startupLegacy; any = true
+  }
+
+  if (hasPackedSplit) {
+    if (Number.isFinite(packedSplit25)) { sum += packedSplit25; any = true }
+    if (Number.isFinite(packedSplit50)) { sum += packedSplit50; any = true }
+  } else if (Number.isFinite(packedLegacy)) {
+    // Fallback: use legacy packed_production only if no split data exists
+    sum += packedLegacy; any = true
+  }
+
   return any ? +sum.toFixed(2) : null
 }
 
