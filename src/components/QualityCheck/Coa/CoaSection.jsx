@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { supabaseReady } from '../../../supabaseClient.js'
 import { COA_PARTIES, getCoaTemplate, buildSpecSnapshot } from '../../../data/coaTemplates.js'
 import {
-  resolveValue, applyBatchEdit, applyHeaderEdit, syncDates,
+  resolveValue, resolveOmriDrySieveReadings, applyBatchEdit, applyHeaderEdit, syncDates,
   resolveParameters, initParameters, applyParameterEdit, addParameter,
   removeParameter, reorderParameter, resolveFinalRowValue,
 } from './coaState.js'
@@ -357,9 +357,18 @@ export default function CoaSection({ user }) {
                           </td>
                           {cols.map(e => (
                             <td key={e.id}>
-                              <input className="coa-cell" disabled={finalizedByOther}
-                                value={resolveValue(draft, e, p.id, p.sourceKey) ?? ''}
-                                onChange={ev => editCell(e.id, p.id, ev.target.value)} />
+                              {/* Special handling for OMRI Dry Sieve: show ALL readings */}
+                              {template.key === 'omri' && (p.id === 'upl_omri_ds_500' || p.id === 'upl_omri_ds_106') ? (
+                                <textarea className="coa-cell coa-cell-multiline" disabled={finalizedByOther}
+                                  value={Array.isArray(resolveOmriDrySieveReadings(draft, e, p.id, p.sourceKey))
+                                    ? resolveOmriDrySieveReadings(draft, e, p.id, p.sourceKey).join('\n')
+                                    : (resolveOmriDrySieveReadings(draft, e, p.id, p.sourceKey) || '')}
+                                  onChange={ev => editCell(e.id, p.id, ev.target.value)} />
+                              ) : (
+                                <input className="coa-cell" disabled={finalizedByOther}
+                                  value={resolveValue(draft, e, p.id, p.sourceKey) ?? ''}
+                                  onChange={ev => editCell(e.id, p.id, ev.target.value)} />
+                              )}
                             </td>
                           ))}
                           {template.editableParameters && !finalizedByOther && (

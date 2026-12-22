@@ -58,6 +58,38 @@ export function resolveValue(draft, entry, fieldId, sourceKey) {
   return val
 }
 
+// For OMRI Dry Sieve ONLY: return ALL readings separated by line breaks instead
+// of just the last one. This special handler is called only from coaHtml for
+// OMRI dry sieve parameters to preserve line-break formatting in the HTML output.
+export function resolveOmriDrySieveReadings(draft, entry, fieldId, sourceKey) {
+  const editedValues = (draft && draft.editedValues) || {}
+  // If there's an edited value, use it (operator explicitly set a custom value)
+  if (entry && hasEdit(editedValues, entry.id, fieldId)) {
+    return editedValues[entry.id][fieldId]
+  }
+  const loaded = (entry && entry.loadedValues) || {}
+  
+  // Try to get the log array
+  if (sourceKey && sourceKey !== fieldId) {
+    const raw = loaded[sourceKey]
+    
+    // If it's a log array, filter and return ALL readings for THIS sieve target
+    if (Array.isArray(raw) && raw.length > 0) {
+      // Filter readings that match this parameter's uplId
+      const readings = raw
+        .filter(entry => entry && entry.uplId === fieldId)
+        .map(entry => (entry && entry.result !== undefined) ? String(entry.result) : null)
+        .filter(r => r !== null)
+      
+      return readings.length > 0 ? readings : ['']
+    }
+  }
+  
+  // Fallback to regular value
+  const val = loaded[fieldId]
+  return val ? String(val) : ''
+}
+
 // Apply an edit to a batch field: REPLACE the value in place (object-key
 // assignment), never push/append. Returns a NEW draft (immutable update).
 export function applyBatchEdit(draft, entryId, fieldId, value) {

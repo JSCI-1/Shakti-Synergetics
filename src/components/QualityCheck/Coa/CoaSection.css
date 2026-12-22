@@ -267,6 +267,18 @@ textarea.coa-input { resize: vertical; min-height: 44px; }
 .coa-cell:focus { outline: none; border-color: var(--coa-primary); box-shadow: 0 0 0 2px rgba(37, 99, 235, .15); }
 .coa-cell:disabled { background: #f1f5f9; color: var(--coa-muted); }
 
+/* Multiline cell for OMRI dry sieve with multiple readings */
+.coa-cell-multiline {
+  min-height: 90px;
+  resize: vertical;
+  font-family: 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 8px;
+  white-space: pre-wrap;
+  word-wrap: break-word;
+}
+
 /* ── Editable parameter cells (OMRI) ───────────────────────────────────────── */
 .coa-grid .coa-cell { min-width: 74px; }
 .coa-spec-edit { display: flex; gap: 4px; }

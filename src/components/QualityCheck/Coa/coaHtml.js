@@ -10,7 +10,7 @@
 // table-layout:fixed column scaling so columns are not clipped (task §9).
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { resolveValue, resolveParameters, resolveFinalRowValue } from './coaState.js'
+import { resolveValue, resolveOmriDrySieveReadings, resolveParameters, resolveFinalRowValue } from './coaState.js'
 
 function esc(s) {
   return String(s === undefined || s === null ? '' : s)
@@ -29,6 +29,22 @@ function fmtMaybeDate(v) {
 function fmtVal(v) {
   if (v === undefined || v === null || v === '') return '—'
   return esc(fmtMaybeDate(v))
+}
+
+// Format OMRI dry sieve readings (array of values) with line breaks between them
+function fmtOmriDrySieveReadings(readings) {
+  if (!Array.isArray(readings)) {
+    // Single value case
+    return fmtVal(readings)
+  }
+  if (readings.length === 0) {
+    return '—'
+  }
+  // Join all readings with <br> for line breaks in HTML
+  const formatted = readings
+    .map(r => esc(fmtMaybeDate(r)))
+    .join('<br>')
+  return formatted || '—'
 }
 
 // draft, entries (map), template → full standalone HTML document string.
@@ -79,7 +95,20 @@ export function buildCoaHtml(draft, entries, template) {
     `<th style="width:${dataColPct}%">${template.coaStyle === 'yellowstone' ? 'Results of Analysis' : esc(e.batchNo || '—')}</th>`).join('')
 
   const bodyRows = params.map(p => {
-    const dataCells = cols.map(e => `<td>${fmtVal(resolveValue(draft, e, p.id, p.sourceKey))}</td>`).join('')
+    const dataCells = cols.map(e => {
+      // Special handling for OMRI Dry Sieve parameters ONLY
+      const isOmriDrySieve = (template.key === 'omri') && 
+                             (p.id === 'upl_omri_ds_500' || p.id === 'upl_omri_ds_106')
+      let cellContent
+      if (isOmriDrySieve) {
+        const readings = resolveOmriDrySieveReadings(draft, e, p.id, p.sourceKey)
+        cellContent = fmtOmriDrySieveReadings(readings)
+        return `<td class="coa-omri-drysieve">${cellContent}</td>`
+      } else {
+        cellContent = fmtVal(resolveValue(draft, e, p.id, p.sourceKey))
+        return `<td>${cellContent}</td>`
+      }
+    }).join('')
     return `<tr>
       <td class="coa-param">${esc(p.parameter || '')}</td>
       <td class="coa-spec">${esc(p.specDisplay || '')}${p.unit ? ' ' + esc(p.unit) : ''}</td>
@@ -183,6 +212,9 @@ export function buildCoaHtml(draft, entries, template) {
     .coa-spec  { text-align:left; width:${specColPct}%; }
     .coa-final-row td { font-weight:600; }
     .coa-final-label { font-weight:700; }
+    /* OMRI Dry Sieve cells with line breaks */
+    .coa-omri-drysieve { white-space:pre-wrap; word-wrap:break-word; }
+
 
     /* ── Remarks / conformity ── */
     .coa-remarks    { margin-top:8px; font-size:10.5px; font-style:italic; margin-left:4px; }
