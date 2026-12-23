@@ -37,13 +37,25 @@ export function hasEdit(editedValues, entryId, fieldId) {
 // When sourceKey ends with `_log`, the stored value is an array of readings —
 // the LAST entry's `result` field is used (e.g. fg_wetSieve_log → last wet
 // sieve calculated result).
-export function resolveValue(draft, entry, fieldId, sourceKey) {
+// For type: 'calc' parameters, sourceResult points to the calculated field
+// (e.g. sourceResult: 'fg_susp' for suspensibility results).
+export function resolveValue(draft, entry, fieldId, sourceKey, sourceResult) {
   const editedValues = (draft && draft.editedValues) || {}
   if (entry && hasEdit(editedValues, entry.id, fieldId)) {
     return editedValues[entry.id][fieldId]
   }
   const loaded = (entry && entry.loadedValues) || {}
   const val = loaded[fieldId]
+  
+  // Try sourceResult first (for calc parameters like fg_susp, fg_bulk)
+  if ((val === undefined || val === null || val === '') && sourceResult && sourceResult !== fieldId) {
+    const resultVal = loaded[sourceResult]
+    if (resultVal !== undefined && resultVal !== null && resultVal !== '') {
+      return String(resultVal)
+    }
+  }
+  
+  // Then try sourceKey
   if ((val === undefined || val === null || val === '') && sourceKey && sourceKey !== fieldId) {
     const raw = loaded[sourceKey]
     // If the source value is a log array (e.g. fg_wetSieve_log /

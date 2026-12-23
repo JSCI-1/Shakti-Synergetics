@@ -71,6 +71,7 @@ function istClock(dateOrIso) {
 // (the micron targets shown in the UPL Parameters table), per grade.
 //   OMRI   → Wet Sieve + Dry Sieve
 //   Export → Wet Sieve only (Dry Sieve is not an Export parameter)
+//   Normal / Colour → Wet Sieve + Dry Sieve (for COA display)
 const SIEVE_UPL_TARGETS = {
   omri: {
     fg_drySieve: [
@@ -87,6 +88,14 @@ const SIEVE_UPL_TARGETS = {
       { id: 'upl_exp_ws_160', label: '160 Micron (Max 0.02)' },
       { id: 'upl_exp_ws_25',  label: '25 Micron (Max 0.20)' },
     ],
+  },
+  normal: {
+    fg_drySieve: [],
+    fg_wetSieve: [],
+  },
+  colour: {
+    fg_drySieve: [],
+    fg_wetSieve: [],
   },
 }
 
@@ -1207,7 +1216,7 @@ export default function QualityCheck({ user }) {
     let sieveReady = true
     if (grade === 'omri')        sieveReady = hasList(wetReadings) && hasList(dryReadings)
     else if (grade === 'export') sieveReady = hasList(wetReadings)
-    // Normal / Colour → no sieve targets → no sieve requirement (sieveReady stays true).
+    // Normal / Colour / other grades → no specific sieve requirement (sieveReady stays true for submission).
 
     const FG_ACTIVITY_REQUIRED_READY =
       notEmpty(logDate) &&
@@ -1479,11 +1488,21 @@ export default function QualityCheck({ user }) {
   // Last payload signature this browser successfully pushed, so the 15s poll's
   // merge-back of our own write does not echo into another autosave loop.
   const fgSharedPushedSig = useRef('')
+  // Identity key for which the last pushed signature was stored (binds sig to identity).
+  // Reset when identity changes; ensures sig belonging to old identity is not mistaken
+  // for sig of new identity.
+  const fgSharedPushedIdentityRef = useRef('')
   // Identity key for which an active shared draft was found on the server. The
   // saved-records restore effect reads this so it does NOT blank the Batch Start
   // Time for an in-progress batch that another chemist is sharing (that batch
   // has a time from the shared draft but is not yet in quality_control_records).
   const fgSharedDraftExistsRef = useRef('')
+  // In-flight save tracking: if a save is awaiting, this holds the pending Promise.
+  // Prevents concurrent saves for the same identity. Resets after save completes.
+  const fgSharedSaveInFlightRef = useRef(null)
+  // Queue for newer edit during in-flight save. If set, the queued payload is
+  // persisted after the current save completes (unless identity changed).
+  const fgSharedSaveQueuedRef = useRef(null)
   // F-1: when the authoritative insert SUCCEEDED but finalizing the shared draft
   // FAILED, we hold the identity to retry finalize — WITHOUT re-inserting.
   const [fgFinalizePending, setFgFinalizePending] = useState(null)
@@ -1604,6 +1623,9 @@ export default function QualityCheck({ user }) {
       fgSharedCreatedByRef.current = ''
       fgSharedReadyRef.current = false
       fgSharedPushedSig.current = ''
+      fgSharedPushedIdentityRef.current = ''
+      fgSharedSaveInFlightRef.current = null
+      fgSharedSaveQueuedRef.current = null
       fgSharedDraftExistsRef.current = ''
       setFgConflicts({})
       setFgFinalizedByOther('')
@@ -1681,92 +1703,248 @@ export default function QualityCheck({ user }) {
 
     const payload = fgSharedPayload()
     const sig = JSON.stringify(payload)
-    if (sig === fgSharedPushedSig.current) return 'skipped'  // nothing new to push
+    
+    // Issue 2 fix: Verify payload signature belongs to CURRENT identity, not stale identity.
+    // Only skip if: (1) signature matches last pushed, AND (2) pushed identity matches current identity.
+    if (sig === fgSharedPushedSig.current && fgSharedPushedIdentityRef.current === key) {
+      return 'skipped'  // nothing new to push
+    }
 
     const who = userName || ''
     const nowIso = new Date().toISOString()
     const baseRev = fgSharedRevRef.current
 
-    try {
-      if (baseRev === null || baseRev === undefined) {
-        // No known server row yet → INSERT (revision starts at 0). If another
-        // chemist already created it, the unique index rejects us → fall through
-        // to a re-pull on the next poll (and we retry as an update).
-        const { data, error } = await supabase
-          .from('fg_shared_draft')
-          .insert({
-            log_date: idn.log_date, batch_no: idn.batch_no, product: idn.product,
-            grade: idn.grade, dryer: idn.dryer,
-            payload, revision: 0, finalized: false,
-            created_by: who, updated_by: who,
-            updated_at: nowIso, last_saved_at: nowIso,
-          })
-          .select('revision')
-          .single()
-        if (error) {
-          // Likely a concurrent insert (unique violation). Let the poll pull the
-          // row; the next debounce will update it. Not a hard error for the user.
-          return 'skipped'
-        }
-        if (fgSharedKeyRef.current === key) {
-          fgSharedRevRef.current = data.revision
-          fgSharedPushedSig.current = sig
-        }
-        return 'saved'
-      }
-
-      // Version-checked UPDATE: only applies if the stored revision still equals
-      // the one we based this edit on. Otherwise someone else wrote first.
-      let uq = supabase
-        .from('fg_shared_draft')
-        .update({
-          payload, revision: baseRev + 1, updated_by: who,
-          updated_at: nowIso, last_saved_at: nowIso,
-        })
-        .eq('log_date', idn.log_date)
-        .eq('product', idn.product)
-        .eq('grade', idn.grade)
-        .eq('dryer', idn.dryer)
-        .eq('revision', baseRev)
-        .is('finalized', false)
-      uq = idn.batch_no === null ? uq.is('batch_no', null) : uq.eq('batch_no', idn.batch_no)
-      const { data, error } = await uq.select('revision').maybeSingle()
-
-      if (error) return 'error'
-      if (!data) {
-        // Stale revision (or finalized). Re-pull and merge; conflicts surface.
-        let q = supabase
-          .from('fg_shared_draft')
-          .select('payload, revision, finalized')
-          .eq('log_date', idn.log_date).eq('product', idn.product)
-          .eq('grade', idn.grade).eq('dryer', idn.dryer)
-        q = idn.batch_no === null ? q.is('batch_no', null) : q.eq('batch_no', idn.batch_no)
-        const { data: fresh } = await q.maybeSingle()
-        if (fresh && fgSharedKeyRef.current === key) {
-          fgSharedRevRef.current = fresh.revision
-          if (fresh.finalized) {
-            // F-2: another chemist finalized this batch. Lock it (stop autosave
-            // + submit) and preserve local values; do NOT merge/overwrite.
-            setFgFinalizedByOther(key)
-            return 'finalized'
-          }
-          setFgDraft(prevLocal => {
-            const { merged, conflicts } = mergeFgPayload(prevLocal, fresh.payload || {})
-            if (Object.keys(conflicts).length) setFgConflicts(c => ({ ...c, ...conflicts }))
-            return merged
-          })
-        }
-        return 'conflict'
-      }
-
-      if (fgSharedKeyRef.current === key) {
-        fgSharedRevRef.current = data.revision
-        fgSharedPushedSig.current = sig
-      }
-      return 'saved'
-    } catch {
-      return 'error'
+    // Issue 1 & 3 fix: Serialize saves. If a save is already in-flight, queue this payload
+    // instead of running concurrently. The queued payload will be persisted after the
+    // current save completes. Store both the queued payload AND the Promise that will
+    // serialize it, so flush can wait for the ENTIRE workflow.
+    if (fgSharedSaveInFlightRef.current !== null) {
+      // A save is already in-flight. Queue this payload to be saved after.
+      fgSharedSaveQueuedRef.current = { payload, sig, idn, key }
+      // Return the existing in-flight Promise so the caller waits for the entire workflow.
+      return fgSharedSaveInFlightRef.current
     }
+
+    // Create the entire serialized workflow as one Promise chain.
+    // This ensures flush waits for all queued work to complete.
+    const workflowPromise = (async () => {
+      try {
+        // Persist the current save with the given payload/identity.
+        const currentResult = await (async () => {
+          try {
+            if (baseRev === null || baseRev === undefined) {
+              // No known server row yet → INSERT (revision starts at 0). If another
+              // chemist already created it, the unique index rejects us → fall through
+              // to a re-pull on the next poll (and we retry as an update).
+              const { data, error } = await supabase
+                .from('fg_shared_draft')
+                .insert({
+                  log_date: idn.log_date, batch_no: idn.batch_no, product: idn.product,
+                  grade: idn.grade, dryer: idn.dryer,
+                  payload, revision: 0, finalized: false,
+                  created_by: who, updated_by: who,
+                  updated_at: nowIso, last_saved_at: nowIso,
+                })
+                .select('revision')
+                .single()
+              if (error) {
+                // Likely a concurrent insert (unique violation). Let the poll pull the
+                // row; the next debounce will update it. Not a hard error for the user.
+                return 'skipped'
+              }
+              if (fgSharedKeyRef.current === key) {
+                fgSharedRevRef.current = data.revision
+                fgSharedPushedSig.current = sig
+                fgSharedPushedIdentityRef.current = key  // Bind signature to identity
+              }
+              return 'saved'
+            }
+
+            // Version-checked UPDATE: only applies if the stored revision still equals
+            // the one we based this edit on. Otherwise someone else wrote first.
+            let uq = supabase
+              .from('fg_shared_draft')
+              .update({
+                payload, revision: baseRev + 1, updated_by: who,
+                updated_at: nowIso, last_saved_at: nowIso,
+              })
+              .eq('log_date', idn.log_date)
+              .eq('product', idn.product)
+              .eq('grade', idn.grade)
+              .eq('dryer', idn.dryer)
+              .eq('revision', baseRev)
+              .is('finalized', false)
+            uq = idn.batch_no === null ? uq.is('batch_no', null) : uq.eq('batch_no', idn.batch_no)
+            const { data, error } = await uq.select('revision').maybeSingle()
+
+            if (error) return 'error'
+            if (!data) {
+              // Stale revision (or finalized). Re-pull and merge; conflicts surface.
+              let q = supabase
+                .from('fg_shared_draft')
+                .select('payload, revision, finalized')
+                .eq('log_date', idn.log_date).eq('product', idn.product)
+                .eq('grade', idn.grade).eq('dryer', idn.dryer)
+              q = idn.batch_no === null ? q.is('batch_no', null) : q.eq('batch_no', idn.batch_no)
+              const { data: fresh } = await q.maybeSingle()
+              if (fresh && fgSharedKeyRef.current === key) {
+                fgSharedRevRef.current = fresh.revision
+                if (fresh.finalized) {
+                  // F-2: another chemist finalized this batch. Lock it (stop autosave
+                  // + submit) and preserve local values; do NOT merge/overwrite.
+                  setFgFinalizedByOther(key)
+                  return 'finalized'
+                }
+                setFgDraft(prevLocal => {
+                  const { merged, conflicts } = mergeFgPayload(prevLocal, fresh.payload || {})
+                  if (Object.keys(conflicts).length) setFgConflicts(c => ({ ...c, ...conflicts }))
+                  return merged
+                })
+              }
+              return 'conflict'
+            }
+
+            if (fgSharedKeyRef.current === key) {
+              fgSharedRevRef.current = data.revision
+              fgSharedPushedSig.current = sig
+              fgSharedPushedIdentityRef.current = key  // Bind signature to identity
+            }
+            return 'saved'
+          } catch (err) {
+            return 'error'
+          }
+        })()
+
+        // After current save completes, drain the queue by processing queued payloads
+        // in a loop until the queue is empty. This handles the case where another edit
+        // arrives while a queued save is running.
+        let currentResult_final = currentResult
+        
+        while (fgSharedSaveQueuedRef.current !== null) {
+          const queued = fgSharedSaveQueuedRef.current
+          fgSharedSaveQueuedRef.current = null
+          
+          // Only persist the queued payload if the identity hasn't changed.
+          // If identity changed, discard remaining queued operations and return.
+          if (fgSharedKeyRef.current !== queued.key) {
+            // Identity changed. Stop processing queue.
+            return currentResult_final
+          }
+          
+          // Identity is still the same. Persist the queued payload using updated revision.
+          const queuedResult = await (async () => {
+            const queuedBaseRev = fgSharedRevRef.current
+            try {
+              if (queuedBaseRev === null || queuedBaseRev === undefined) {
+                // No known server row yet → INSERT
+                const { data, error } = await supabase
+                  .from('fg_shared_draft')
+                  .insert({
+                    log_date: queued.idn.log_date, batch_no: queued.idn.batch_no,
+                    product: queued.idn.product,
+                    grade: queued.idn.grade, dryer: queued.idn.dryer,
+                    payload: queued.payload, revision: 0, finalized: false,
+                    created_by: who, updated_by: who,
+                    updated_at: nowIso, last_saved_at: nowIso,
+                  })
+                  .select('revision')
+                  .single()
+                if (error) return 'skipped'
+                if (fgSharedKeyRef.current === queued.key) {
+                  fgSharedRevRef.current = data.revision
+                  fgSharedPushedSig.current = queued.sig
+                  fgSharedPushedIdentityRef.current = queued.key
+                }
+                return 'saved'
+              }
+
+              // Version-checked UPDATE with the queued payload.
+              let uq = supabase
+                .from('fg_shared_draft')
+                .update({
+                  payload: queued.payload, revision: queuedBaseRev + 1, updated_by: who,
+                  updated_at: nowIso, last_saved_at: nowIso,
+                })
+                .eq('log_date', queued.idn.log_date)
+                .eq('product', queued.idn.product)
+                .eq('grade', queued.idn.grade)
+                .eq('dryer', queued.idn.dryer)
+                .eq('revision', queuedBaseRev)
+                .is('finalized', false)
+              uq = queued.idn.batch_no === null ? uq.is('batch_no', null) : uq.eq('batch_no', queued.idn.batch_no)
+              const { data, error } = await uq.select('revision').maybeSingle()
+
+              if (error) return 'error'
+              if (!data) {
+                // Stale revision (or finalized). Re-pull.
+                let q = supabase
+                  .from('fg_shared_draft')
+                  .select('payload, revision, finalized')
+                  .eq('log_date', queued.idn.log_date)
+                  .eq('product', queued.idn.product)
+                  .eq('grade', queued.idn.grade)
+                  .eq('dryer', queued.idn.dryer)
+                q = queued.idn.batch_no === null ? q.is('batch_no', null) : q.eq('batch_no', queued.idn.batch_no)
+                const { data: fresh } = await q.maybeSingle()
+                if (fresh && fgSharedKeyRef.current === queued.key) {
+                  fgSharedRevRef.current = fresh.revision
+                  if (fresh.finalized) {
+                    setFgFinalizedByOther(queued.key)
+                    return 'finalized'
+                  }
+                  setFgDraft(prevLocal => {
+                    const { merged, conflicts } = mergeFgPayload(prevLocal, fresh.payload || {})
+                    if (Object.keys(conflicts).length) setFgConflicts(c => ({ ...c, ...conflicts }))
+                    return merged
+                  })
+                }
+                return 'conflict'
+              }
+
+              if (fgSharedKeyRef.current === queued.key) {
+                fgSharedRevRef.current = data.revision
+                fgSharedPushedSig.current = queued.sig
+                fgSharedPushedIdentityRef.current = queued.key
+              }
+              return 'saved'
+            } catch (err) {
+              return 'error'
+            }
+          })()
+          
+          // If this queued save failed or conflicted, stop draining and return the failure.
+          // This prevents reporting 'saved' when persistence was not confirmed.
+          if (queuedResult !== 'saved') {
+            return queuedResult
+          }
+          
+          // This queued save succeeded. Update the final result to 'saved' if it wasn't already.
+          if (currentResult_final !== 'saved') {
+            currentResult_final = 'saved'
+          }
+          
+          // Loop continues to check if another payload was queued while this one was saving.
+        }
+        
+        return currentResult_final
+      } finally {
+        // Clear the in-flight marker after the ENTIRE workflow completes.
+        // This ensures flush can wait for all queued work.
+        if (fgSharedSaveInFlightRef.current === workflowPromise) {
+          fgSharedSaveInFlightRef.current = null
+        }
+      }
+    })()
+
+    // Set the in-flight reference to the entire workflow Promise.
+    // This ensures that:
+    // - Concurrent calls will queue instead of running.
+    // - Flush will wait for the entire serialized workflow.
+    // - The marker is not set to null until all queued work completes.
+    fgSharedSaveInFlightRef.current = workflowPromise
+
+    // Await the entire workflow and return the final result.
+    return workflowPromise
   }, [fgSharedIdentity, fgSharedPayload, mergeFgPayload, userName, setFgDraft])
 
   // Debounced autosave: fire ~900ms after the FG draft changes, but never until
@@ -1789,24 +1967,53 @@ export default function QualityCheck({ user }) {
       setSharedStatus('saving')
       const r = await saveFgSharedDraft()
       // 'finalized' → F-2 banner takes over (no retry status). Others map as
-      // before: saved=green, error/conflict=retry, skipped=clear.
+      // before: saved=green, error/conflict=retry, skipped=clear, queued=clear.
       setSharedStatus(
         r === 'saved' ? 'saved'
           : r === 'finalized' ? ''
           : r === 'error' ? 'error'
           : r === 'conflict' ? 'error'
-          : ''
+          : ''  // 'skipped', 'queued', etc. → clear
       )
     }, 900)
     return () => clearTimeout(fgSharedSaveTimer.current)
   }, [activeTab, fgSharedSig, fgSharedIdentityKey()])  // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Flush any pending debounced autosave immediately (used before final submit
-  // and reset so no in-flight change is lost).
+  // Issue 3 fix: Safe flush. Wait for the complete save workflow and verify
+  // that the latest current payload is actually persisted. Return the final
+  // workflow result so the caller (handlePrint) can verify success before
+  // proceeding with the authoritative save.
   const flushFgSharedDraft = useCallback(async () => {
     clearTimeout(fgSharedSaveTimer.current)
+    
+    // If a workflow is in-flight, wait for it to complete.
+    if (fgSharedSaveInFlightRef.current !== null) {
+      const workflowResult = await fgSharedSaveInFlightRef.current
+      
+      // After the workflow completes, check if the latest current payload
+      // is already persisted. If not, persisting now.
+      const currentIdn = fgSharedIdentity()
+      if (!currentIdn) return 'skipped'
+      const currentKey = [currentIdn.log_date, currentIdn.batch_no || '', currentIdn.product, currentIdn.grade, currentIdn.dryer].join('|')
+      const currentPayload = fgSharedPayload()
+      const currentSig = JSON.stringify(currentPayload)
+      
+      // If the latest payload is already persisted (signature matches and identity matches),
+      // the workflow is complete and successful.
+      if (currentSig === fgSharedPushedSig.current && fgSharedPushedIdentityRef.current === currentKey) {
+        return workflowResult  // 'saved' or 'skipped' or 'conflict' etc.
+      }
+      
+      // Otherwise, the latest payload is NOT persisted. This can happen if:
+      // - User edited after the workflow completed, OR
+      // - The workflow returned 'conflict' and there's a newer edit
+      // Persist the latest payload now by calling saveFgSharedDraft.
+      return saveFgSharedDraft()
+    }
+    
+    // No workflow in-flight. Ensure the current payload is persisted.
     return saveFgSharedDraft()
-  }, [saveFgSharedDraft])
+  }, [fgSharedIdentity, fgSharedPayload, saveFgSharedDraft])
 
   // Mark the current identity's shared draft finalized. IDEMPOTENT: finalizing
   // an already-finalized row is a harmless no-op, so a retry after a partial
@@ -3757,7 +3964,31 @@ export default function QualityCheck({ user }) {
 
     // Flush any pending debounced shared-draft autosave so the server copy is
     // current before we build the authoritative record and then reset the form.
-    await flushFgSharedDraft()
+    // Issue 3 fix: Inspect the flush result. Only proceed with the authoritative
+    // save if the shared draft flush confirmed persistence. Treat error/conflict/queued
+    // as non-success (do NOT proceed to quality_control_records insert).
+    const flushResult = await flushFgSharedDraft()
+    
+    // Success results: 'saved' or 'skipped'. These indicate the latest working
+    // draft was confirmed persisted in the shared draft.
+    // Non-success results: 'error', 'conflict', 'queued', 'finalized'.
+    // Do NOT insert into quality_control_records if flush did not confirm persistence.
+    if (flushResult !== 'saved' && flushResult !== 'skipped') {
+      // Map flush failure to user-facing error message.
+      if (flushResult === 'error') {
+        setQcError('Shared draft save failed. Check your connection and retry.')
+      } else if (flushResult === 'conflict') {
+        setQcError('Shared draft has conflicts. Resolve them and retry.')
+      } else if (flushResult === 'queued') {
+        // Should not happen after flush, but treat as error.
+        setQcError('Shared draft save is pending. Please wait and retry.')
+      } else if (flushResult === 'finalized') {
+        setQcError('This batch has been finalized by another chemist.')
+      } else {
+        setQcError('Shared draft save did not complete. Please retry.')
+      }
+      return  // do NOT proceed to authoritative save
+    }
 
     // Capture the SAME values the printout shows (from the live DOM) so the
     // saved record matches the printed report exactly.
@@ -4670,6 +4901,8 @@ export default function QualityCheck({ user }) {
                   ? setFgBulkResult
                   : (test.id === 'fg_wetSieve' && tableGrade)
                   ? (val => setSieveResult(p => ({ ...p, fg_wetSieve: val })))
+                  : (test.id === 'fg_drySieve' && tableGrade)
+                  ? (val => setSieveResult(p => ({ ...p, fg_drySieve: val })))
                   : undefined
               }
               storedInputs={getFgFormulaInputs(test.id)}

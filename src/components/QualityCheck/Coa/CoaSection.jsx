@@ -366,7 +366,7 @@ export default function CoaSection({ user }) {
                                   onChange={ev => editCell(e.id, p.id, ev.target.value)} />
                               ) : (
                                 <input className="coa-cell" disabled={finalizedByOther}
-                                  value={resolveValue(draft, e, p.id, p.sourceKey) ?? ''}
+                                  value={resolveValue(draft, e, p.id, p.sourceKey, p.sourceResult) ?? ''}
                                   onChange={ev => editCell(e.id, p.id, ev.target.value)} />
                               )}
                             </td>

@@ -105,7 +105,7 @@ export function buildCoaHtml(draft, entries, template) {
         cellContent = fmtOmriDrySieveReadings(readings)
         return `<td class="coa-omri-drysieve">${cellContent}</td>`
       } else {
-        cellContent = fmtVal(resolveValue(draft, e, p.id, p.sourceKey))
+        cellContent = fmtVal(resolveValue(draft, e, p.id, p.sourceKey, p.sourceResult))
         return `<td>${cellContent}</td>`
       }
     }).join('')
