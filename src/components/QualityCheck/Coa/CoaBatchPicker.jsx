@@ -40,7 +40,7 @@ function sevenDaysAgoISO() {
 }
 
 // Fetch FG batches for a date range from quality_control_records.
-// Returns [{ batchNo, date }] deduplicated and sorted newest-first.
+// Returns [{ batchNo, date, grade, product, dryer }] deduplicated and sorted newest-first.
 async function fetchBatchesForRange(from, to) {
   if (!supabaseReady || !supabase) return []
   const { data, error } = await supabase
@@ -58,17 +58,20 @@ async function fetchBatchesForRange(from, to) {
   for (const r of data) {
     const bn = (r.values || {}).batch_no
     const dt = (r.values || {}).date
+    const gr = (r.values || {}).grade || 'normal'
+    const prd = (r.values || {}).product
+    const dry = (r.values || {}).dryer
     if (!bn) continue
     const key = bn + '|' + (dt || '')
     if (seen.has(key)) continue
     seen.add(key)
-    rows.push({ batchNo: bn, date: dt || '' })
+    rows.push({ batchNo: bn, date: dt || '', grade: gr, product: prd, dryer: dry })
   }
   return rows
 }
 
 // A single row in the batch browser list.
-function BatchRow({ batchNo, date, onUse }) {
+function BatchRow({ batchNo, date, grade, onUse }) {
   const [used, setUsed] = useState(false)
   function handleUse() {
     setUsed(true)
@@ -78,6 +81,7 @@ function BatchRow({ batchNo, date, onUse }) {
   return (
     <div className="coa-bb-row">
       <span className="coa-bb-batchno">{batchNo}</span>
+      <span className="coa-bb-grade">{grade}</span>
       <span className="coa-bb-date">{fmtDate(date)}</span>
       <button
         type="button"
@@ -190,7 +194,7 @@ export default function CoaBatchPicker({ onAdd, disabled }) {
             {!recentLoading && recentRows && recentRows.length > 0 && (
               <div className="coa-bb-list">
                 {recentRows.map((r, i) => (
-                  <BatchRow key={r.batchNo + '|' + r.date + '|' + i} batchNo={r.batchNo} date={r.date} onUse={handleUse} />
+                  <BatchRow key={r.batchNo + '|' + r.date + '|' + i} batchNo={r.batchNo} date={r.date} grade={r.grade} onUse={handleUse} />
                 ))}
               </div>
             )}
@@ -227,7 +231,7 @@ export default function CoaBatchPicker({ onAdd, disabled }) {
             {rangeRows && rangeRows.length > 0 && (
               <div className="coa-bb-list">
                 {rangeRows.map((r, i) => (
-                  <BatchRow key={r.batchNo + '|' + r.date + '|range|' + i} batchNo={r.batchNo} date={r.date} onUse={handleUse} />
+                  <BatchRow key={r.batchNo + '|' + r.date + '|range|' + i} batchNo={r.batchNo} date={r.date} grade={r.grade} onUse={handleUse} />
                 ))}
               </div>
             )}

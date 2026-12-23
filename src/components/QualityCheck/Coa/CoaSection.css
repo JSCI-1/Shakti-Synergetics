@@ -437,6 +437,12 @@ textarea.coa-input { resize: vertical; min-height: 44px; }
   color: var(--coa-text);
   min-width: 110px;
 }
+.coa-bb-grade {
+  font-size: 12px;
+  color: var(--coa-muted);
+  min-width: 80px;
+  font-weight: 500;
+}
 .coa-bb-date {
   font-size: 12px;
   color: var(--coa-muted);
