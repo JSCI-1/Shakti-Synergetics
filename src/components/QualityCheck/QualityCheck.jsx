@@ -736,6 +736,10 @@ export default function QualityCheck({ user }) {
     // formula-card grades (non export/omri). shape: { [grade]: { [testId]: str } }
     sieveCardSampleTimeByGrade: {},
     sieveCardBagNoByGrade: {},
+    // Input logs for Wet/Dry Sieve (omri & export grades only):
+    // Accumulates M and m values with timestamps for each Record button click.
+    // shape: { [grade]: { fg_wetSieve: [{ M, m, timestamp }], fg_drySieve: [...] } }
+    sieveInputLogByGrade: {},
   })
 
   // When user logs in mid-session (e.g. tab restore), backfill empty testedBy fields
@@ -894,6 +898,7 @@ export default function QualityCheck({ user }) {
       uplValuesByGrade: {},
       sieveLog: {},
       sieveLogByGrade: {},
+      sieveInputLogByGrade: {},     // clear Wet/Dry Sieve input logs for the new batch
       moistureLogByGrade: {},
       fgFormulaInputsByGrade: {},   // clear Suspensibility (and any FG formula) inputs for the new batch
       suspSampleTimeByGrade: {},    // clear Suspensibility sample time for the new batch
@@ -4701,6 +4706,40 @@ export default function QualityCheck({ user }) {
 
             function recordSieve() {
               if (!hasRes) return
+              
+              // Get M and m input values from FormulaCalculator (the formula inputs)
+              // For sieve: M is "material taken", m is "granules retained"
+              const formulaInputs = fgFormulaInputs && fgFormulaInputs[test.id]
+              const M = formulaInputs ? String(formulaInputs.M || '') : ''
+              const m = formulaInputs ? String(formulaInputs.m || '') : ''
+              
+              // Only record for omri and export grades (they have multiple readings UI)
+              if ((uplGrade === 'omri' || uplGrade === 'export') && M && m) {
+                const now = new Date()
+                const timestamp = istClock(now) // IST time in hh:mm:ss format
+                
+                // Add M and m to the sieve input log
+                setFgDraft(p => {
+                  const grade = p.uplGrade || 'normal'
+                  const slg = p.sieveInputLogByGrade || {}
+                  const cur = slg[grade] || {}
+                  const testLog = cur[test.id] || []
+                  return {
+                    ...p,
+                    sieveInputLogByGrade: {
+                      ...slg,
+                      [grade]: {
+                        ...cur,
+                        [test.id]: [
+                          ...testLog,
+                          { M, m, timestamp }
+                        ]
+                      }
+                    }
+                  }
+                })
+              }
+              
               const status = evaluate(res, targetRule) || '—'
               const now = new Date()
               // IST-locked display time (see istClock): never the browser-local

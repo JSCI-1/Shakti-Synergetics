@@ -3782,6 +3782,88 @@ function buildFgSuspStack_(vals) {
 }
 
 /**
+ * In-Process repeated SUSPENSIBILITY readings → stacked cells.
+ * Returns null when no log exists (single-value path stays as before).
+ * When a log exists:
+ *   inputs   → { sulphurContent, sampleWeight, N, BR } each as "1. v,  2. v,  3. v"
+ *   result   → stacked "#1  85.2  —  10:31:05 AM" lines (result + timestamp from each entry's field times)
+ * Each entry has field-level timestamps (sulphurContent.time, sampleWeight.time, N.time, BR.time).
+ * The result line uses the BR's timestamp (the last field in the copy action).
+ */
+function buildIpSuspStack_(vals) {
+  var arr = vals['ip_susp_log'];
+  if (typeof arr === 'string') { try { arr = JSON.parse(arr); } catch(e) { arr = null; } }
+  if (!arr || Object.prototype.toString.call(arr) !== '[object Array]' || arr.length === 0) return null;
+
+  var sc = [], sw = [], ns = [], br = [], valueLines = [], tsLines = [];
+  for (var i = 0; i < arr.length; i++) {
+    var e = arr[i] || {};
+    var no = i + 1;
+    
+    // Extract values and times from nested objects {value, time}
+    var scObj = e.sulphurContent || {};
+    var swObj = e.sampleWeight || {};
+    var nObj = e.N || {};
+    var brObj = e.BR || {};
+    
+    sc.push(no + '. ' + coalesce_(scObj.value || scObj));
+    sw.push(no + '. ' + coalesce_(swObj.value || swObj));
+    ns.push(no + '. ' + coalesce_(nObj.value || nObj));
+    br.push(no + '. ' + coalesce_(brObj.value || brObj));
+
+    var result = coalesce_(e.result);
+    // Use BR timestamp for the result line (since BR is the last field copied)
+    var brTime = coalesce_(brObj.time || '');
+    var parts = ['#' + no, result];
+    valueLines.push(parts.join('  '));
+    // Format timestamp in IST (hh:mm:ss) — just append as-is since it's already in hh:mm:ss from the app
+    tsLines.push(brTime !== '' ? brTime : '');
+  }
+
+  return {
+    sulphurContent: sc.join(',  '),
+    sampleWeight:   sw.join(',  '),
+    N:              ns.join(',  '),
+    BR:             br.join(',  '),
+    result: qcMergeSieveStack_({ value: valueLines.join(FG_SIEVE_LINE_SEP), ts: tsLines.join(FG_SIEVE_LINE_SEP) }),
+  };
+}
+
+/**
+ * Format FG Wet/Dry Sieve INPUT logs (M and m values) for omri and export grades.
+ * Returns null when no log exists. When a log exists:
+ *   M   → "1. value — timestamp, 2. value — timestamp, ..."
+ *   m   → "1. value — timestamp, 2. value — timestamp, ..."
+ * Each entry has { M, m, timestamp } where timestamp is already in hh:mm:ss format (IST).
+ */
+function buildFgSieveInputStack_(inputLog) {
+  if (!inputLog || !Array.isArray(inputLog) || inputLog.length === 0) return null;
+
+  var mValues = [];
+  var mGranulesValues = [];
+  for (var i = 0; i < inputLog.length; i++) {
+    var entry = inputLog[i] || {};
+    var no = i + 1;
+    var M = coalesce_(entry.M);
+    var m = coalesce_(entry.m);
+    var ts = coalesce_(entry.timestamp);
+    
+    // Format: "1. value — timestamp"
+    if (M !== '') {
+      mValues.push(no + '. ' + M + ' — ' + ts);
+    }
+    if (m !== '') {
+      mGranulesValues.push(no + '. ' + m + ' — ' + ts);
+    }
+  }
+
+  return {
+    M: mValues.length > 0 ? mValues.join('\n') : null,
+    m: mGranulesValues.length > 0 ? mGranulesValues.join('\n') : null
+  };
+}
+
+/**
  * PASS/FAIL for one Moisture reading — UPL Export (1.5–2.2) and UPL OMRI
  * (1.5–2.3) ONLY; every other grade returns '' (no status, unchanged).
  * Mirrors the website. Always recomputed from the result + grade so readings
@@ -4128,6 +4210,25 @@ function writeQcSnapshot_(ss, tabName, kind, row) {
     fillIpMillCells_(existing, layout, vals.ip_mill_rows, null);
   }
 
+  // In-Process: STACK the repeated Suspensibility readings within the
+  // input and result columns. When ip_susp_log has entries, write the four
+  // input columns as comma-separated numbered values and the result column
+  // as stacked "#N  result  —  time" lines.
+  if (kind === 'qc_ip') {
+    var ipSuspStack = buildIpSuspStack_(vals);
+    if (ipSuspStack) {
+      var ipInputMap = { 'ip_susp_calc__sulphurContent': ipSuspStack.sulphurContent, 'ip_susp_calc__sampleWeight': ipSuspStack.sampleWeight, 'ip_susp_calc__N': ipSuspStack.N, 'ip_susp_calc__BR': ipSuspStack.BR };
+      for (var ipik in ipInputMap) {
+        if (ipInputMap.hasOwnProperty(ipik) && layout.valueCol[ipik] !== undefined) {
+          existing[layout.valueCol[ipik]] = ipInputMap[ipik];
+        }
+      }
+      if (layout.valueCol['ip_susp_calc'] !== undefined) {
+        existing[layout.valueCol['ip_susp_calc']] = ipSuspStack.result;
+      }
+    }
+  }
+
   // Finished Goods: STACK the repeated Wet/Dry Sieve readings within the sieve
   // test's single Value cell and single Timestamp cell (no numbered columns),
   // using the SAME "#N  micron  result  status" + time format as the live
@@ -4148,6 +4249,47 @@ function writeQcSnapshot_(ss, tabName, kind, row) {
         existing[layout.valueCol[vKey]] = qcMergeSieveStack_(stack);
       }
     }
+    
+    // Finished Goods: STACK M and m input values for omri and export grades.
+    // For omri and export, populate fg_wetSieve__M, fg_wetSieve__m, 
+    // fg_drySieve__M, fg_drySieve__m columns from the sieve input logs.
+    // Format: numbered entries with timestamps merged into the cell.
+    var fgGrade = String(coalesce_(vals.grade)).toLowerCase();
+    if (fgGrade === 'omri' || fgGrade === 'export') {
+      var sieveInputByGrade = vals.sieveInputLogByGrade || {};
+      var sieveInputForGrade = sieveInputByGrade[fgGrade] || {};
+      
+      // Process wet sieve inputs
+      var wetInputLog = sieveInputForGrade.fg_wetSieve;
+      if (wetInputLog) {
+        var wetInputStack = buildFgSieveInputStack_(wetInputLog);
+        if (wetInputStack) {
+          if (wetInputStack.M !== null && layout.valueCol['fg_wetSieve__M'] !== undefined) {
+            existing[layout.valueCol['fg_wetSieve__M']] = wetInputStack.M;
+          }
+          if (wetInputStack.m !== null && layout.valueCol['fg_wetSieve__m'] !== undefined) {
+            existing[layout.valueCol['fg_wetSieve__m']] = wetInputStack.m;
+          }
+        }
+      }
+      
+      // Process dry sieve inputs (omri only; export doesn't have dry sieve)
+      if (fgGrade === 'omri') {
+        var dryInputLog = sieveInputForGrade.fg_drySieve;
+        if (dryInputLog) {
+          var dryInputStack = buildFgSieveInputStack_(dryInputLog);
+          if (dryInputStack) {
+            if (dryInputStack.M !== null && layout.valueCol['fg_drySieve__M'] !== undefined) {
+              existing[layout.valueCol['fg_drySieve__M']] = dryInputStack.M;
+            }
+            if (dryInputStack.m !== null && layout.valueCol['fg_drySieve__m'] !== undefined) {
+              existing[layout.valueCol['fg_drySieve__m']] = dryInputStack.m;
+            }
+          }
+        }
+      }
+    }
+    
     // Finished Goods: STACK the repeated Moisture readings within the single
     // "Moisture Content" cell, SAME shape/guarantees as the sieve stack above
     // (deterministic, idempotent, IST-only times). When no moisture readings
