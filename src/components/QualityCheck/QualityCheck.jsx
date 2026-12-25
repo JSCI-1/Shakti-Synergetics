@@ -1098,6 +1098,17 @@ export default function QualityCheck({ user }) {
   // result lives in the card's local state — capture it for the live feed).
   const [suspResult, setSuspResult] = useState(null)
 
+  // ── IP Suspensibility log: accumulates all calculations with per-field timestamps
+  // ipSuspLog: array of { sulphurContent: {value, time}, sampleWeight: {value, time}, N: {value, time}, BR: {value, time}, result }
+  // suspFieldEntryTimes: tracks when operator entered each field (hh:mm:ss format)
+  const [ipSuspLog, setIpSuspLog] = useState([])
+  const [suspFieldEntryTimes, setSuspFieldEntryTimes] = useState({
+    sulphurContent: null,
+    sampleWeight: null,
+    N: null,
+    BR: null
+  })
+
   // ── Transient sample time / bag no. inputs for moisture and sieve recordings.
   // These are LOCAL (not in the draft) — they are cleared after each "Record"
   // press so the next reading starts with blank fields.
@@ -2701,6 +2712,9 @@ export default function QualityCheck({ user }) {
                 return { ...r, susp: susp !== null && susp !== undefined ? String(susp) : '' }
               })
             : [],
+          // Suspensibility log: array of calculations with per-field timestamps
+          // Format: [{ sulphurContent: {value, time}, sampleWeight: {value, time}, N: {value, time}, BR: {value, time}, result }, ...]
+          ip_susp_calc_log: ipSuspLog || [],
           // Authoritative per-field entry/change times (ISO). The Apps Script
           // snapshot renders these directly into each field's Timestamp cell,
           // so unchanged fields keep their original time across submits.
@@ -4231,7 +4245,7 @@ export default function QualityCheck({ user }) {
     const suspCardMill = ipDraft.suspCardMill || (IP_MILLS && IP_MILLS[0]) || 'V1'
     const setSuspCardMill = (val) => setIpDraft(p => ({ ...p, suspCardMill: val }))
     
-    const suspInputs = getIpFormulaInputs('suspensibility') || {}
+    const suspInputs = getIpFormulaInputs('ip_susp_calc') || {}
     
     const ipMillRows = ipDraft.millRows || []
     const setIpMillCell = (idx, field, val) => {
@@ -4243,51 +4257,97 @@ export default function QualityCheck({ user }) {
       }))
     }
     
-    // Helper to update individual suspensibility inputs
-    const setSuspInput = (key, val) => {
-      setIpFormulaInputs('suspensibility', {
-        ...suspInputs,
-        [key]: val
-      })
-    }
-    
     // Copy Suspensibility BR to mill and clear form
     const copySuspToMill = () => {
-      if (!suspCardMill || !suspInputs.BR) return
+      if (!suspCardMill) return
+      
+      // Get the latest suspInputs directly from ipDraft using CORRECT formula ID: 'ip_susp_calc'
+      const latestSuspInputs = getIpFormulaInputs('ip_susp_calc') || {}
+      
+      console.log('Latest suspInputs:', latestSuspInputs)
       
       // Find the mill row index
       const millIndex = ipDraft.millRows.findIndex(r => r.mill === suspCardMill)
       if (millIndex === -1) return
       
-      // Calculate the suspension result NOW before clearing
-      const suspResult = computeRowSusp(suspInputs.BR, suspInputs)
+      // Get BR value - this is what we're copying
+      const brValue = latestSuspInputs.BR || ''
+      
+      console.log('BR Value:', brValue)
+      console.log('All values present?', latestSuspInputs.BR, latestSuspInputs.sulphurContent, latestSuspInputs.sampleWeight, latestSuspInputs.N)
+      
+      // Calculate the suspension result - ALWAYS try to calculate even if values might be empty
+      let suspResult = null
+      if (latestSuspInputs.BR && latestSuspInputs.sulphurContent && latestSuspInputs.sampleWeight && latestSuspInputs.N) {
+        suspResult = computeRowSusp(latestSuspInputs.BR, latestSuspInputs)
+        console.log('Calculated suspResult:', suspResult)
+      } else {
+        console.log('Missing values - cannot calculate suspension')
+      }
+      
+      // Create current time in hh:mm:ss format (IST)
+      const currentTime = (() => {
+        const now = new Date()
+        const hhmmss = new Intl.DateTimeFormat('en-IN', {
+          timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+        }).format(now)
+        return hhmmss
+      })()
+      
+      // Add calculation to ipSuspLog with field entry times (even if empty)
+      setIpSuspLog(prev => {
+        const updated = [
+          ...prev,
+          {
+            sulphurContent: { value: latestSuspInputs.sulphurContent || '', time: suspFieldEntryTimes.sulphurContent || currentTime },
+            sampleWeight: { value: latestSuspInputs.sampleWeight || '', time: suspFieldEntryTimes.sampleWeight || currentTime },
+            N: { value: latestSuspInputs.N || '', time: suspFieldEntryTimes.N || currentTime },
+            BR: { value: brValue, time: suspFieldEntryTimes.BR || currentTime },
+            result: suspResult || ''
+          }
+        ]
+        console.log('=== IP SUSPENSIBILITY LOG ===')
+        console.log(JSON.stringify(updated, null, 2))
+        return updated
+      })
+      
+      console.log('Setting mill row - millIndex:', millIndex, 'br:', brValue, 'suspensionResult:', suspResult)
       
       // Update the mill row with BR value AND the calculated Suspension result
       setIpDraft(p => ({
         ...p,
-        millRows: p.millRows.map((row, idx) => 
-          idx === millIndex 
-            ? { 
-                ...row, 
-                br: suspInputs.BR,
-                suspensionResult: suspResult  // STORE the result permanently
-              }
-            : row
-        )
+        millRows: p.millRows.map((row, idx) => {
+          if (idx === millIndex) {
+            const newRow = { 
+              ...row, 
+              br: brValue,
+              suspensionResult: suspResult
+            }
+            console.log('Updated row:', newRow)
+            return newRow
+          }
+          return row
+        })
       }))
       
-      // Clear suspensibility formula inputs in state - set each to undefined
-      setIpFormulaInputs('suspensibility', {
-        sulphurContent: undefined,
-        sampleWeight: undefined,
-        N: undefined,
-        BR: undefined
+      // Clear suspensibility formula inputs in state - set each to empty string
+      setIpFormulaInputs('ip_susp_calc', {
+        sulphurContent: '',
+        sampleWeight: '',
+        N: '',
+        BR: ''
+      })
+      
+      // Reset field entry times
+      setSuspFieldEntryTimes({
+        sulphurContent: null,
+        sampleWeight: null,
+        N: null,
+        BR: null
       })
       
       // Remount the Suspensibility FormulaCalculator to clear its local state
       setSuspResetKey(k => k + 1)
-      
-      console.log('[IP Mill] Copied BR and Suspension to', suspCardMill, '- Cleared formula inputs')
     }
 
     const test = IN_PROCESS.find(t => t.id === ipSelected)
@@ -4327,11 +4387,25 @@ export default function QualityCheck({ user }) {
             <div className="qc-mat-title">{ipLabel}</div>
             {test.tests.map(f => (
               <FormulaCalculator
-                key={`${f.id}-${f.id === 'suspensibility' ? suspResetKey : resetKey}`}
+                key={`${f.id}-${f.id === 'ip_susp_calc' ? suspResetKey : resetKey}`}
                 formula={f}
                 storedInputs={getIpFormulaInputs(f.id)}
-                onInputsChange={next => setIpFormulaInputs(f.id, next)}
-                onInputChange={f.calcFn === 'calcSuspensibility' ? setSuspInput : undefined}
+                onInputsChange={next => {
+                  // Track timestamp for Suspensibility fields
+                  if (f.calcFn === 'calcSuspensibility') {
+                    Object.entries(next).forEach(([key, val]) => {
+                      if (val && val !== '') {
+                        const now = new Date()
+                        const hhmmss = new Intl.DateTimeFormat('en-IN', {
+                          timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+                        }).format(now)
+                        setSuspFieldEntryTimes(prev => ({ ...prev, [key]: hhmmss }))
+                      }
+                    })
+                  }
+                  // Always update the formula inputs
+                  setIpFormulaInputs(f.id, next)
+                }}
               />
             ))}
 
@@ -4350,7 +4424,6 @@ export default function QualityCheck({ user }) {
                   type="button"
                   className="qc-susp-copy-btn"
                   onClick={copySuspToMill}
-                  disabled={!suspInputs.BR}
                 >
                   ↓ Copy to {suspCardMill}
                 </button>
@@ -4376,7 +4449,7 @@ export default function QualityCheck({ user }) {
             </thead>
             <tbody>
               {ipMillRows.map((row, idx) => {
-                // Use stored suspension result, not computed one
+                // Use stored suspension result
                 const suspVal = row.suspensionResult !== undefined ? row.suspensionResult : null
                 return (
                   <tr key={row.mill}>
