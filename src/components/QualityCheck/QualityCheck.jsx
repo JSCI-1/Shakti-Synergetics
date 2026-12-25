@@ -4615,7 +4615,7 @@ export default function QualityCheck({ user }) {
           // chosen UPL micron row. OMRI → Wet+Dry Sieve; Export → Wet Sieve only.
           const gradeTargets = SIEVE_UPL_TARGETS[uplGrade] || {}
           const sieveApply = gradeTargets[test.id]
-          if (test.calcFn && sieveApply) {
+          if (test.calcFn && sieveApply && sieveApply.length > 0) {
             const opts   = gradeTargets[test.id]
             // Fall back to the first option if the stored target isn't valid for
             // this grade's options (e.g. an OMRI default carried into Export).
