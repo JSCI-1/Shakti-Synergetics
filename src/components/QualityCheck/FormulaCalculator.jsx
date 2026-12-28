@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import ResultBadge from './ResultBadge.jsx'
 import {
   evaluate,
@@ -61,9 +61,16 @@ export default function FormulaCalculator({
   const result = evaluate(calcResult, formula.rule)
 
   // Expose the computed result to the parent (used to push a sieve result
-  // into the matching UPL parameter row). Fires whenever the result changes.
+  // into the matching UPL parameter row). Fires ONLY when the result value
+  // actually changes — guarded by a ref so a parent re-render that passes a
+  // new storedInputs object reference (same values) does not re-fire onResult
+  // and cause an infinite setState → re-render → recalc → onResult loop.
+  const lastEmittedResult = useRef(undefined)
   useEffect(() => {
-    if (onResult) onResult(calcResult)
+    if (!onResult) return
+    if (calcResult === lastEmittedResult.current) return
+    lastEmittedResult.current = calcResult
+    onResult(calcResult)
   }, [calcResult])  // eslint-disable-line react-hooks/exhaustive-deps
 
   function handleReset() {
