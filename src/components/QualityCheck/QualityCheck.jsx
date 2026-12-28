@@ -4709,7 +4709,7 @@ export default function QualityCheck({ user }) {
               
               // Get M and m input values from FormulaCalculator (the formula inputs)
               // For sieve: M is "material taken", m is "granules retained"
-              const formulaInputs = fgFormulaInputs && fgFormulaInputs[test.id]
+              const formulaInputs = getFgFormulaInputs(test.id)
               const M = formulaInputs ? String(formulaInputs.M || '') : ''
               const m = formulaInputs ? String(formulaInputs.m || '') : ''
               
@@ -4798,6 +4798,8 @@ export default function QualityCheck({ user }) {
                   <div className="qc-sieve-apply-formula">
                     <FormulaCalculator
                       formula={test}
+                      storedInputs={getFgFormulaInputs(test.id)}
+                      onInputsChange={next => setFgFormulaInputs(test.id, next)}
                       onResult={val => setSieveResult(p => ({ ...p, [test.id]: val }))}
                     />
                     <div className="qc-sieve-apply-bar">
