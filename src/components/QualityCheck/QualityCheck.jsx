@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, Fragment } from 'react'
+import React, { useState, useRef, useEffect, useCallback, useMemo, Fragment } from 'react'
 import { RAW_MATERIALS, IN_PROCESS, IN_PROCESS_PINNED, FINISHED_GOODS } from '../../data/qualityData.js'
 import { UPL_GRADES, TABLE_GRADES } from '../../data/uplData.js'
 import { evaluate, calcSuspensibility } from '../../utils/qualityUtils.js'
@@ -934,14 +934,15 @@ export default function QualityCheck({ user }) {
   // A new {} reference on every render causes FormulaCalculator to see new
   // storedInputs → recalculate → potentially call onResult → setState → loop.
   const EMPTY_INPUTS = useRef({}).current
-  const getFgFormulaInputs = fid =>
-    (fgFormulaInputsByGrade[fgGrade] && fgFormulaInputsByGrade[fgGrade][fid]) || EMPTY_INPUTS
-  const setFgFormulaInputs = (fid, next) => setFgDraft(p => {
+  const getFgFormulaInputs = useCallback((fid) =>
+    (fgFormulaInputsByGrade[fgGrade] && fgFormulaInputsByGrade[fgGrade][fid]) || EMPTY_INPUTS,
+  [fgFormulaInputsByGrade, fgGrade, EMPTY_INPUTS])
+  const setFgFormulaInputs = useCallback((fid, next) => setFgDraft(p => {
     const grade = p.uplGrade || 'normal'
     const fbg   = p.fgFormulaInputsByGrade || {}
     const curG  = fbg[grade] || {}
     return { ...p, fgFormulaInputsByGrade: { ...fbg, [grade]: { ...curG, [fid]: next } } }
-  })
+  }), [setFgDraft])
 
   // ── Suspensibility Sample Time + Bag No. per-grade ──────────────────────────
   // Persisted in draft so a page refresh does not lose the entered values.
@@ -951,28 +952,28 @@ export default function QualityCheck({ user }) {
   const suspSampleTime        = suspSampleTimeByGrade[fgGrade] || ''
   const suspBagNo             = suspBagNoByGrade[fgGrade]      || ''
   const suspLog               = suspLogByGrade[fgGrade]        || []
-  const setSuspSampleTime     = v => setFgDraft(p => {
+  const setSuspSampleTime = useCallback(v => setFgDraft(p => {
     const grade = p.uplGrade || 'normal'
     const cur   = p.suspSampleTimeByGrade || {}
     return { ...p, suspSampleTimeByGrade: { ...cur, [grade]: v } }
-  })
-  const setSuspBagNo          = v => setFgDraft(p => {
+  }), [setFgDraft])
+  const setSuspBagNo = useCallback(v => setFgDraft(p => {
     const grade = p.uplGrade || 'normal'
     const cur   = p.suspBagNoByGrade || {}
     return { ...p, suspBagNoByGrade: { ...cur, [grade]: v } }
-  })
-  const addSuspEntry = entry => setFgDraft(p => {
+  }), [setFgDraft])
+  const addSuspEntry = useCallback(entry => setFgDraft(p => {
     const grade = p.uplGrade || 'normal'
     const cur   = p.suspLogByGrade || {}
     const curG  = cur[grade] || []
     return { ...p, suspLogByGrade: { ...cur, [grade]: [...curG, entry] } }
-  })
-  const removeSuspEntry = idx => setFgDraft(p => {
+  }), [setFgDraft])
+  const removeSuspEntry = useCallback(idx => setFgDraft(p => {
     const grade = p.uplGrade || 'normal'
     const cur   = p.suspLogByGrade || {}
     const curG  = cur[grade] || []
     return { ...p, suspLogByGrade: { ...cur, [grade]: curG.filter((_, i) => i !== idx) } }
-  })
+  }), [setFgDraft])
 
   // ── Suspensibility → analysis-table Observation cell ────────────────────────
   // The grade's parameter table has one Suspensibility row (type 'calc',
@@ -1078,11 +1079,11 @@ export default function QualityCheck({ user }) {
   // data — switching back restores it. Shape: { [formulaId]: { [varKey]: val } }
   const ipFormulaInputs      = ipDraft.formulaInputs || {}
   const getIpFormulaInputs   = fid => ipFormulaInputs[fid] || {}
-  const setIpFormulaInputs   = (fid, next) =>
+  const setIpFormulaInputs   = useCallback((fid, next) =>
     setIpDraft(p => ({
       ...p,
       formulaInputs: { ...(p.formulaInputs || {}), [fid]: next },
-    }))
+    })), [setIpDraft])
 
   // Brand/type state — stored in draft, not useBrandType hook
   const rmBrand    = rmDraft.brand || ''
@@ -1092,7 +1093,87 @@ export default function QualityCheck({ user }) {
   const setIpBrand = v => setIpDraft(p => ({ ...p, brand: v }))
   const setFgBrand = v => setFgDraft(p => ({ ...p, brand: v }))
 
-  // ── resetKey for FormulaCalculator remounting ──
+  // ── Stable FG FormulaCalculator callbacks ──────────────────────────────────
+  // Memoized FG overall results — avoids creating a new object on every render
+  // which would cause OverallResult's internal useMemo/memo to always re-run.
+  // NOTE: calcRowObserved and uplGroups/admaGroups are computed inside renderFG
+  // so we replicate the minimal logic here for the memoized path.
+  const fgProduct = FINISHED_GOODS.find(p => p.id === fgSelected) || null
+  const fgTableGrade = TABLE_GRADES[uplGrade || 'normal'] || null
+  const fgHiddenTests = useMemo(() => {
+    if (!fgProduct) return []
+    if (uplGrade === 'export' || uplGrade === 'omri') {
+      return (UPL_GRADES[uplGrade] && UPL_GRADES[uplGrade].hideTests) ? UPL_GRADES[uplGrade].hideTests : []
+    }
+    if (fgTableGrade) return fgTableGrade.hiddenCards || []
+    return []
+  }, [fgProduct, uplGrade, fgTableGrade])
+
+  // calcRowObserved equivalent at component level (for useMemo below):
+  const fgCalcRowObserved = useCallback((sourceResult) => {
+    const v = sourceResult === 'fg_sulphur' ? fgSulphurResult
+      : sourceResult === 'fg_susp' ? suspTableObserved
+      : sourceResult === 'fg_bulk' ? fgBulkResult
+      : sourceResult === 'fg_wetSieve' ? (sieveResult['fg_wetSieve'] ?? '')
+      : null
+    return (v !== null && v !== undefined && v !== '') ? String(v) : ''
+  }, [fgSulphurResult, suspTableObserved, fgBulkResult, sieveResult])
+
+  const fgOverallResults = useMemo(() => {
+    if (!fgProduct) return {}
+    const base = collectFGResults(fgProduct, fgValues, fgHiddenTests)
+    const uplPart = (uplGrade === 'export' || uplGrade === 'omri') && UPL_GRADES[uplGrade]
+      ? Object.fromEntries(
+          UPL_GRADES[uplGrade].map(row => [
+            row.id,
+            evaluate(row.type === 'calc' ? fgCalcRowObserved(row.sourceResult) : (uplValues[row.id] ?? ''), row.rule),
+          ])
+        )
+      : {}
+    const tablePart = fgTableGrade
+      ? Object.fromEntries(
+          fgTableGrade.rows.filter(row => row.rule).map(row => [
+            row.id,
+            evaluate(row.type === 'calc' ? fgCalcRowObserved(row.sourceResult) : (row.sourceKey ? (fgValues[row.sourceKey] ?? '') : (uplValues[row.id] ?? '')), row.rule),
+          ])
+        )
+      : {}
+    return { ...base, ...uplPart, ...tablePart }
+  }, [fgProduct, fgValues, fgHiddenTests, uplGrade, uplValues, fgTableGrade, fgCalcRowObserved])  // These MUST live at the component body level (not inside renderFG) so they
+  // are memoized across renders. Inline arrow functions inside renderFG create
+  // new references on every render, causing FormulaCalculator's onResult effect
+  // to re-fire → setState → parent re-render → new reference → infinite loop.
+  const onFgSulphurResult   = useCallback((val) => setFgSulphurResult(val), [])
+  const onFgBulkResult      = useCallback((val) => setFgBulkResult(val), [])
+  const onFgWetSieveResult  = useCallback((val) => setSieveResult(p => ({ ...p, fg_wetSieve: val })), [])
+  const onFgDrySieveResult  = useCallback((val) => setSieveResult(p => ({ ...p, fg_drySieve: val })), [])
+  const onFgSuspResult      = useCallback((val) => setSuspResult(val), [])
+
+  // Per-test onInputsChange: creates one stable callback per test id.
+  // Using a Map keyed by test.id so each formula card always gets the same
+  // function reference as long as setFgFormulaInputs is stable.
+  // Because React hooks cannot be called conditionally or in loops we use a
+  // single generic callback that closes over setFgFormulaInputs (itself
+  // useCallback-stable) and receives the testId at call-time via a closure
+  // created by getFgOnInputsChange.
+  const getFgOnInputsChange = useCallback((testId) =>
+    (next) => setFgFormulaInputs(testId, next),
+  [setFgFormulaInputs])
+
+  // Cache the per-testId callbacks so the same test always gets the same fn ref.
+  const fgOnInputsChangeCache = useRef({})
+  const getStableFgOnInputsChange = useCallback((testId) => {
+    if (!fgOnInputsChangeCache.current[testId]) {
+      fgOnInputsChangeCache.current[testId] = (next) => setFgFormulaInputs(testId, next)
+    }
+    return fgOnInputsChangeCache.current[testId]
+  }, [setFgFormulaInputs])
+  // Invalidate cache entries when setFgFormulaInputs changes (e.g. after Reset).
+  const prevSetFgFormulaInputsRef = useRef(setFgFormulaInputs)
+  if (prevSetFgFormulaInputsRef.current !== setFgFormulaInputs) {
+    prevSetFgFormulaInputsRef.current = setFgFormulaInputs
+    fgOnInputsChangeCache.current = {}
+  }
   const [resetKey, setResetKey] = useState(0)
   const [suspResetKey, setSuspResetKey] = useState(0)  // For Suspensibility card reset
   const [userSelectedDryer, setUserSelectedDryer] = useState(false)  // track if user explicitly selected dryer in this session
@@ -1103,6 +1184,48 @@ export default function QualityCheck({ user }) {
   //    into the matching UPL row so its Pass/Fail status auto-computes. ──
   const [sieveResult, setSieveResult] = useState({})   // { fg_wetSieve, fg_drySieve }
   const [sieveTarget, setSieveTarget] = useState({ fg_wetSieve: 'upl_omri_ws_160', fg_drySieve: 'upl_omri_ds_500' })
+
+  // Stable onInputsChange for the IP suspensibility additional-test card.
+  // Wraps getStableIpOnInputsChange but also stamps the per-field entry time.
+  // Declared here (component body) so the reference is stable across renders.
+  const onIpSuspCalcInputsChange = useCallback((next) => {
+    // Track timestamp for each field that gains a value
+    Object.entries(next).forEach(([key, val]) => {
+      if (val && val !== '') {
+        const now = new Date()
+        const hhmmss = new Intl.DateTimeFormat('en-IN', {
+          timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+        }).format(now)
+        setSuspFieldEntryTimes(prev => {
+          if (prev[key] === hhmmss) return prev  // avoid identity change when value unchanged
+          return { ...prev, [key]: hhmmss }
+        })
+      }
+    })
+    setIpFormulaInputs('ip_susp_calc', next)
+  }, [setIpFormulaInputs])  // eslint-disable-line react-hooks/exhaustive-deps
+  const ipOnInputsChangeCache = useRef({})
+  const getStableIpOnInputsChange = useCallback((formulaId) => {
+    if (!ipOnInputsChangeCache.current[formulaId]) {
+      ipOnInputsChangeCache.current[formulaId] = (next) => setIpFormulaInputs(formulaId, next)
+    }
+    return ipOnInputsChangeCache.current[formulaId]
+  }, [setIpFormulaInputs])
+  const prevSetIpFormulaInputsRef = useRef(setIpFormulaInputs)
+  if (prevSetIpFormulaInputsRef.current !== setIpFormulaInputs) {
+    prevSetIpFormulaInputsRef.current = setIpFormulaInputs
+    ipOnInputsChangeCache.current = {}
+  }
+  // Record flow). Same pattern as getStableFgOnInputsChange — avoids a new
+  // arrow function on every render that would re-trigger FormulaCalculator's
+  // onResult effect and cause a setSieveResult → re-render loop.
+  const fgSieveOnResultCache = useRef({})
+  const getStableFgSieveOnResult = useCallback((testId) => {
+    if (!fgSieveOnResultCache.current[testId]) {
+      fgSieveOnResultCache.current[testId] = (val) => setSieveResult(p => ({ ...p, [testId]: val }))
+    }
+    return fgSieveOnResultCache.current[testId]
+  }, [])
 
   // Latest computed Suspensibility result (fg_susp is a formula card, so its
   // result lives in the card's local state — capture it for the live feed).
@@ -1628,10 +1751,16 @@ export default function QualityCheck({ user }) {
 
   // Load the shared draft for the current identity + poll every 15s to pick up
   // the other chemists' saved work. Additive merge; never clobbers newer local.
+  // Compute the identity key OUTSIDE the effect so the dep array contains the
+  // stable string value (changes only when date/product/dryer/grade/batch
+  // actually change), not a function call that returns a new string reference
+  // every render, which would tear down and recreate the poll interval on every
+  // keystroke.
+  const fgSharedIdentityKeyValue = activeTab === 'fg' ? fgSharedIdentityKey() : ''
   useEffect(() => {
     if (activeTab !== 'fg') return
     if (!supabaseReady || !supabase) return
-    const key = fgSharedIdentityKey()
+    const key = fgSharedIdentityKeyValue
     if (!key) return
 
     // Rebind to this identity: reset per-identity refs and skip the first
@@ -1711,7 +1840,11 @@ export default function QualityCheck({ user }) {
     // Depend on the identity STRING (not the callback, which is a new function
     // every keystroke) so the poll/interval is set up once per identity and not
     // torn down and recreated on every edit.
-  }, [activeTab, fgSharedIdentityKey()])  // eslint-disable-line react-hooks/exhaustive-deps
+    // NOTE: fgSharedIdentityKey() is called OUTSIDE the dep array (above, as
+    // `key`) so we depend on the stable string value, not the function itself,
+    // which would be a new reference every render and tear down the interval
+    // on every keystroke.
+  }, [activeTab, fgSharedIdentityKeyValue])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // Core writer: version-checked upsert of the current payload. Returns
   // 'saved' | 'conflict' | 'error' | 'skipped'. Exposed for the debounce AND
@@ -1998,7 +2131,7 @@ export default function QualityCheck({ user }) {
       )
     }, 900)
     return () => clearTimeout(fgSharedSaveTimer.current)
-  }, [activeTab, fgSharedSig, fgSharedIdentityKey()])  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeTab, fgSharedSig, fgSharedIdentityKeyValue])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // Issue 3 fix: Safe flush. Wait for the complete save workflow and verify
   // that the latest current payload is actually persisted. Return the final
@@ -4374,7 +4507,7 @@ export default function QualityCheck({ user }) {
               key={`${f.id}-${f.id === 'suspensibility' ? suspResetKey : 0}`}
               formula={f}
               storedInputs={getIpFormulaInputs(f.id)}
-              onInputsChange={next => setIpFormulaInputs(f.id, next)}
+              onInputsChange={getStableIpOnInputsChange(f.id)}
             />
           ))
         )}
@@ -4400,22 +4533,11 @@ export default function QualityCheck({ user }) {
                 key={`${f.id}-${f.id === 'ip_susp_calc' ? suspResetKey : resetKey}`}
                 formula={f}
                 storedInputs={getIpFormulaInputs(f.id)}
-                onInputsChange={next => {
-                  // Track timestamp for Suspensibility fields
-                  if (f.calcFn === 'calcSuspensibility') {
-                    Object.entries(next).forEach(([key, val]) => {
-                      if (val && val !== '') {
-                        const now = new Date()
-                        const hhmmss = new Intl.DateTimeFormat('en-IN', {
-                          timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
-                        }).format(now)
-                        setSuspFieldEntryTimes(prev => ({ ...prev, [key]: hhmmss }))
-                      }
-                    })
-                  }
-                  // Always update the formula inputs
-                  setIpFormulaInputs(f.id, next)
-                }}
+                onInputsChange={
+                  f.id === 'ip_susp_calc'
+                    ? onIpSuspCalcInputsChange
+                    : getStableIpOnInputsChange(f.id)
+                }
               />
             ))}
 
@@ -4804,8 +4926,8 @@ export default function QualityCheck({ user }) {
                     <FormulaCalculator
                       formula={test}
                       storedInputs={getFgFormulaInputs(test.id)}
-                      onInputsChange={next => setFgFormulaInputs(test.id, next)}
-                      onResult={val => setSieveResult(p => ({ ...p, [test.id]: val }))}
+                      onInputsChange={getStableFgOnInputsChange(test.id)}
+                      onResult={getStableFgSieveOnResult(test.id)}
                     />
                     <div className="qc-sieve-apply-bar">
                       <span className="qc-sieve-apply-label">Micron:</span>
@@ -4936,9 +5058,9 @@ export default function QualityCheck({ user }) {
                   <div className="qc-sieve-apply-formula">
                     <FormulaCalculator
                       formula={test}
-                      onResult={setSuspResult}
+                      onResult={onFgSuspResult}
                       storedInputs={getFgFormulaInputs(test.id)}
-                      onInputsChange={next => setFgFormulaInputs(test.id, next)}
+                      onInputsChange={getStableFgOnInputsChange(test.id)}
                     />
                     {/* Sample Time + Bag No. + Record button */}
                     <div className="qc-record-meta-row">
@@ -5015,17 +5137,17 @@ export default function QualityCheck({ user }) {
               }
               onResult={
                 (test.id === 'fg_sulphur' && (tableGrade || uplGrade === 'export' || uplGrade === 'omri'))
-                  ? setFgSulphurResult
+                  ? onFgSulphurResult
                   : (test.id === 'fg_bulk' && tableGrade)
-                  ? setFgBulkResult
+                  ? onFgBulkResult
                   : (test.id === 'fg_wetSieve' && tableGrade)
-                  ? (val => setSieveResult(p => ({ ...p, fg_wetSieve: val })))
+                  ? onFgWetSieveResult
                   : (test.id === 'fg_drySieve' && tableGrade)
-                  ? (val => setSieveResult(p => ({ ...p, fg_drySieve: val })))
+                  ? onFgDrySieveResult
                   : undefined
               }
               storedInputs={getFgFormulaInputs(test.id)}
-              onInputsChange={next => setFgFormulaInputs(test.id, next)}
+              onInputsChange={getStableFgOnInputsChange(test.id)}
               extraFields={(() => {
                 if (test.id === 'fg_wetSieve' || test.id === 'fg_drySieve') {
                   return (
@@ -5475,30 +5597,7 @@ export default function QualityCheck({ user }) {
         )}
 
         {/* Overall result */}
-        <OverallResult results={{
-          ...collectFGResults(product, values, hiddenTests),
-          ...((uplGrade === 'export' || uplGrade === 'omri')
-            ? Object.fromEntries(
-                UPL_GRADES[uplGrade].map(row => [
-                  row.id,
-                  evaluate(row.type === 'calc' ? calcRowObserved(row.sourceResult) : (uplValues[row.id] ?? ''), row.rule),
-                ])
-              )
-            : {}),
-          ...(tableGrade
-            // Only ruled table-grade rows count toward Overall (mirrors
-            // collectFGResults, which excludes rule-less params so an unruled
-            // field never forces a permanent "Incomplete"). 'calc' rows read
-            // their live formula result; others read the stored observation.
-            ? Object.fromEntries(
-                tableGrade.rows.filter(row => row.rule)
-                  .map(row => [
-                    row.id,
-                    evaluate(row.type === 'calc' ? calcRowObserved(row.sourceResult) : (row.sourceKey ? (values[row.sourceKey] ?? '') : (uplValues[row.id] ?? '')), row.rule),
-                  ])
-              )
-            : {}),
-        }} />
+        <OverallResult results={fgOverallResults} />
       </>
     )
   }
