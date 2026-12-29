@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useState, useEffect, useRef, memo } from 'react'
 import ResultBadge from './ResultBadge.jsx'
 import {
   evaluate,
@@ -11,7 +11,7 @@ const FN_MAP = {
   calcBulkDensity, calcPurity, calcMeshSize, calcSuspensibility,
 }
 
-export default function FormulaCalculator({
+export default memo(function FormulaCalculator({
   formula,
   onInputChange,
   onResult,
@@ -159,4 +159,4 @@ export default function FormulaCalculator({
       </button>
     </div>
   )
-}
+})

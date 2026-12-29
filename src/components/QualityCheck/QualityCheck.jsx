@@ -998,22 +998,24 @@ export default function QualityCheck({ user }) {
   // persisted in the draft so a refresh doesn't lose them.
   const sieveCardSampleTimeByGrade = fgDraft.sieveCardSampleTimeByGrade || {}
   const sieveCardBagNoByGrade      = fgDraft.sieveCardBagNoByGrade      || {}
-  const getSieveCardSampleTime = (testId) =>
-    (sieveCardSampleTimeByGrade[fgGrade] && sieveCardSampleTimeByGrade[fgGrade][testId]) || ''
-  const getSieveCardBagNo = (testId) =>
-    (sieveCardBagNoByGrade[fgGrade] && sieveCardBagNoByGrade[fgGrade][testId]) || ''
-  const setSieveCardSampleTime = (testId, v) => setFgDraft(p => {
+  const getSieveCardSampleTime = useCallback((testId) =>
+    (sieveCardSampleTimeByGrade[fgGrade] && sieveCardSampleTimeByGrade[fgGrade][testId]) || '',
+  [sieveCardSampleTimeByGrade, fgGrade])
+  const getSieveCardBagNo = useCallback((testId) =>
+    (sieveCardBagNoByGrade[fgGrade] && sieveCardBagNoByGrade[fgGrade][testId]) || '',
+  [sieveCardBagNoByGrade, fgGrade])
+  const setSieveCardSampleTime = useCallback((testId, v) => setFgDraft(p => {
     const grade = p.uplGrade || 'normal'
     const cur   = p.sieveCardSampleTimeByGrade || {}
     const curG  = cur[grade] || {}
     return { ...p, sieveCardSampleTimeByGrade: { ...cur, [grade]: { ...curG, [testId]: v } } }
-  })
-  const setSieveCardBagNo = (testId, v) => setFgDraft(p => {
+  }), [setFgDraft])
+  const setSieveCardBagNo = useCallback((testId, v) => setFgDraft(p => {
     const grade = p.uplGrade || 'normal'
     const cur   = p.sieveCardBagNoByGrade || {}
     const curG  = cur[grade] || {}
     return { ...p, sieveCardBagNoByGrade: { ...cur, [grade]: { ...curG, [testId]: v } } }
-  })
+  }), [setFgDraft])
 
   // Sieve logs are per-grade. Legacy flat `sieveLog` migrates into 'normal'.
   const sieveLogByGrade   = fgDraft.sieveLogByGrade || { normal: fgDraft.sieveLog || {} }
@@ -1225,6 +1227,39 @@ export default function QualityCheck({ user }) {
       fgSieveOnResultCache.current[testId] = (val) => setSieveResult(p => ({ ...p, [testId]: val }))
     }
     return fgSieveOnResultCache.current[testId]
+  }, [])
+
+  // Stable per-testId callbacks for SampleMetaRows inside plain-card sieve
+  // extraFields. Without these, the IIFE that builds extraFields creates new
+  // arrow functions on every render, causing FormulaCalculator to re-render
+  // even when inputs have not changed.
+  const sieveCardSampleTimeCbCache = useRef({})
+  const sieveCardBagNoCbCache = useRef({})
+  const getStableSieveCardSampleTimeCb = useCallback((testId) => {
+    if (!sieveCardSampleTimeCbCache.current[testId]) {
+      sieveCardSampleTimeCbCache.current[testId] = (v) => setSieveCardSampleTime(testId, v)
+    }
+    return sieveCardSampleTimeCbCache.current[testId]
+  }, [setSieveCardSampleTime])
+  const getStableSieveCardBagNoCb = useCallback((testId) => {
+    if (!sieveCardBagNoCbCache.current[testId]) {
+      sieveCardBagNoCbCache.current[testId] = (v) => setSieveCardBagNo(testId, v)
+    }
+    return sieveCardBagNoCbCache.current[testId]
+  }, [setSieveCardBagNo])
+
+  // Cache nameOverride-merged formula objects so the formula prop passed to
+  // FormulaCalculator is a stable reference when the override hasn't changed.
+  // A new { ...test, name } object every render would cause React.memo to
+  // see a changed formula prop and re-render FormulaCalculator unnecessarily.
+  const fgFormulaCacheRef = useRef({})
+  const getStableFgFormula = useCallback((test, nameOverride) => {
+    if (!nameOverride) return test
+    const cacheKey = `${test.id}::${nameOverride}`
+    if (!fgFormulaCacheRef.current[cacheKey]) {
+      fgFormulaCacheRef.current[cacheKey] = { ...test, name: nameOverride }
+    }
+    return fgFormulaCacheRef.current[cacheKey]
   }, [])
 
   // Latest computed Suspensibility result (fg_susp is a formula card, so its
@@ -5131,9 +5166,7 @@ export default function QualityCheck({ user }) {
             <FormulaCalculator
               key={`${test.id}-${resetKey}`}
               formula={
-                tableGrade && tableGrade.nameOverrides[test.id]
-                  ? { ...test, name: tableGrade.nameOverrides[test.id] }
-                  : test
+                getStableFgFormula(test, tableGrade && tableGrade.nameOverrides[test.id])
               }
               onResult={
                 (test.id === 'fg_sulphur' && (tableGrade || uplGrade === 'export' || uplGrade === 'omri'))
@@ -5148,19 +5181,16 @@ export default function QualityCheck({ user }) {
               }
               storedInputs={getFgFormulaInputs(test.id)}
               onInputsChange={getStableFgOnInputsChange(test.id)}
-              extraFields={(() => {
-                if (test.id === 'fg_wetSieve' || test.id === 'fg_drySieve') {
-                  return (
-                    <SampleMetaRows
-                      sampleTime={getSieveCardSampleTime(test.id)}
-                      bagNo={getSieveCardBagNo(test.id)}
-                      onSampleTime={v => setSieveCardSampleTime(test.id, v)}
-                      onBagNo={v => setSieveCardBagNo(test.id, v)}
-                    />
-                  )
-                }
-                return undefined
-              })()}
+              extraFields={
+                (test.id === 'fg_wetSieve' || test.id === 'fg_drySieve') ? (
+                  <SampleMetaRows
+                    sampleTime={getSieveCardSampleTime(test.id)}
+                    bagNo={getSieveCardBagNo(test.id)}
+                    onSampleTime={getStableSieveCardSampleTimeCb(test.id)}
+                    onBagNo={getStableSieveCardBagNoCb(test.id)}
+                  />
+                ) : undefined
+              }
             />
           )
           if (test.type === 'moisture-readings') {
