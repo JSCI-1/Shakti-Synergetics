@@ -929,8 +929,13 @@ export default function QualityCheck({ user }) {
   // previously they lived only in the FormulaCalculator's local state and were
   // lost on reload. Shape: { [grade]: { [formulaId]: { [varKey]: val } } }.
   const fgFormulaInputsByGrade = fgDraft.fgFormulaInputsByGrade || {}
+  // Stable empty object — returned when a formula has no stored inputs yet, so
+  // the same reference is reused every render instead of a new {} each time.
+  // A new {} reference on every render causes FormulaCalculator to see new
+  // storedInputs → recalculate → potentially call onResult → setState → loop.
+  const EMPTY_INPUTS = useRef({}).current
   const getFgFormulaInputs = fid =>
-    (fgFormulaInputsByGrade[fgGrade] && fgFormulaInputsByGrade[fgGrade][fid]) || {}
+    (fgFormulaInputsByGrade[fgGrade] && fgFormulaInputsByGrade[fgGrade][fid]) || EMPTY_INPUTS
   const setFgFormulaInputs = (fid, next) => setFgDraft(p => {
     const grade = p.uplGrade || 'normal'
     const fbg   = p.fgFormulaInputsByGrade || {}
