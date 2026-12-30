@@ -5,13 +5,18 @@
  *   const [form, setForm, clearDraft] = useDraft('draft:user1:qc:fg', emptyForm())
  *
  * - Restores the saved draft on mount (if one exists, is valid JSON, and matches DRAFT_VERSION).
- * - Auto-saves 600 ms after every state change (debounced).
+ * - Auto-saves after every state change (debounced — 2 s for large drafts, 600 ms otherwise).
  * - All reads/writes are wrapped in try/catch; storage failures are silent.
  * - Drafts are stored as { v: DRAFT_VERSION, d: <state> }. Any draft without a matching
  *   version is discarded and the key is removed — prevents crashes from stale formats.
+ * - Optional `transform` function lets callers strip heavyweight fields before the
+ *   localStorage write (e.g. large accumulated sieve/moisture log arrays that are
+ *   already persisted in Supabase and can be re-fetched on restore).
  *
  * @param {string}         key          localStorage key
  * @param {any|() => any}  initialValue Value or factory used when no draft exists
+ * @param {object}         [opts]
+ * @param {Function}       [opts.transform]  (state) => stateToStore  — applied before writing
  * @returns {[any, Function, Function]}  [state, setState, clearDraft]
  */
 
@@ -20,7 +25,10 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 // Bump this whenever the stored shape changes in a breaking way.
 export const DRAFT_VERSION = 2
 
-const DRAFT_DEBOUNCE_MS = 600
+// FG draft key suffix — receives a longer debounce because it can grow large.
+const FG_DRAFT_SUFFIX = ':qc:fg'
+const DRAFT_DEBOUNCE_MS     = 600    // RM / IP / other small drafts
+const FG_DRAFT_DEBOUNCE_MS  = 2000   // FG draft — larger payload, less frequent writes
 
 // ── internal helpers ────────────────────────────────────────
 
@@ -51,9 +59,10 @@ function readDraft(key) {
   }
 }
 
-function writeDraft(key, value) {
+function writeDraft(key, value, transform) {
   try {
-    localStorage.setItem(key, JSON.stringify({ v: DRAFT_VERSION, d: value }))
+    const toStore = typeof transform === 'function' ? transform(value) : value
+    localStorage.setItem(key, JSON.stringify({ v: DRAFT_VERSION, d: toStore }))
   } catch {
     // Quota exceeded or private mode — silently ignore
   }
@@ -71,7 +80,9 @@ function resolve(v) {
 
 // ── main hook ───────────────────────────────────────────────
 
-export function useDraft(key, initialValue) {
+export function useDraft(key, initialValue, opts) {
+  const transform = opts && opts.transform
+
   // Keep a stable ref to the factory/value so clearDraft always resets correctly
   const initRef = useRef(initialValue)
 
@@ -94,15 +105,22 @@ export function useDraft(key, initialValue) {
   const keyRef = useRef(key)
   useEffect(() => { keyRef.current = key }, [key])
 
-  // Debounced auto-save — 600 ms after last state change
+  // Choose debounce duration based on key type.
+  const debounceMs = key.endsWith(FG_DRAFT_SUFFIX) ? FG_DRAFT_DEBOUNCE_MS : DRAFT_DEBOUNCE_MS
+
+  // Keep a stable ref to the transform so the effect dep array stays stable.
+  const transformRef = useRef(transform)
+  transformRef.current = transform
+
+  // Debounced auto-save — fires after last state change.
   const timerRef = useRef(null)
   useEffect(() => {
     clearTimeout(timerRef.current)
     timerRef.current = setTimeout(() => {
-      writeDraft(keyRef.current, state)
-    }, DRAFT_DEBOUNCE_MS)
+      writeDraft(keyRef.current, state, transformRef.current)
+    }, debounceMs)
     return () => clearTimeout(timerRef.current)
-  }, [state])
+  }, [state, debounceMs])
 
   // clearDraft: remove from storage and reset to initial value
   const clearDraft = useCallback(() => {

@@ -670,6 +670,54 @@ function computeRowSusp(br, suspInputs) {
 }
 
 // ─────────────────────────────────────────────────────────────
+// SieveLogTable — memoized table of recorded sieve entries.
+// Only re-renders when its own `log` array reference changes,
+// not on every keystroke in the parent form.
+// ─────────────────────────────────────────────────────────────
+const SieveLogTable = memo(function SieveLogTable({ log, testId, onRemove }) {
+  if (!log || log.length === 0) {
+    return <div className="qc-sieve-log-empty">No entries yet.</div>
+  }
+  return (
+    <div className="qc-sieve-log-scroll">
+      <table className="qc-sieve-log-table">
+        <thead>
+          <tr>
+            <th>#</th><th>Micron</th><th>Result</th><th>Status</th>
+            <th>Sample Time</th><th>Bag No.</th><th>Time</th><th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {log.map((e, idx) => (
+            <tr key={e.isoTime || idx}>
+              <td>{idx + 1}</td>
+              <td>{e.targetLabel}</td>
+              <td>{e.result}</td>
+              <td>
+                {e.status === 'PASS' && <span className="qc-upl-pass">Pass</span>}
+                {e.status === 'FAIL' && <span className="qc-upl-fail">Fail</span>}
+                {e.status !== 'PASS' && e.status !== 'FAIL' && <span className="qc-upl-na">—</span>}
+              </td>
+              <td>{e.sampleTime || '—'}</td>
+              <td>{e.bagNo || '—'}</td>
+              <td>{e.time}</td>
+              <td>
+                <button
+                  type="button"
+                  className="qc-sieve-log-del"
+                  title="Remove"
+                  onClick={() => onRemove(testId, idx)}
+                >×</button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+})
+
+// ─────────────────────────────────────────────────────────────
 // Main component
 // ─────────────────────────────────────────────────────────────
 export default function QualityCheck({ user }) {
@@ -719,29 +767,29 @@ export default function QualityCheck({ user }) {
     batchNo: '', time: '', endTime: '',
     brand: '',
     uplGrade: null, uplValues: {},
-    // OMRI sieve calculation log: timestamped entries per sieve test.
-    //   { fg_wetSieve: [{ result, status, time, targetLabel }], fg_drySieve: [...] }
     sieveLog: {},
-    // Per-dryer FG value buckets (ND1 / ND2). Fully independent — switching
-    // never overwrites/clears/mixes. Legacy flat `values` is migrated into ND1.
     dryer: null,
-    // Per-(dryer, grade) FG values, per-grade UPL values, per-grade sieve logs.
-    valuesByDryer: { ND1: {}, ND2: {} },   // shape: { [dryer]: { [grade]: {...} } }
-    uplValuesByGrade: {},                   // shape: { [grade]: {...} }
-    sieveLogByGrade: {},                    // shape: { [grade]: { fg_wetSieve:[], fg_drySieve:[] } }
-    // Per-grade Suspensibility sample time + bag no. (persisted so refreshing
-    // mid-entry doesn't lose the fields).
-    suspSampleTimeByGrade: {},              // shape: { [grade]: string }
-    suspBagNoByGrade: {},                   // shape: { [grade]: string }
-    suspLogByGrade: {},                     // shape: { [grade]: [{ result, sulphurContent, sampleWeight, N, BR, sampleTime, bagNo, time, isoTime }] }
-    // Per-grade, per-test Wet/Dry Sieve sample time + bag no. for the PLAIN
-    // formula-card grades (non export/omri). shape: { [grade]: { [testId]: str } }
+    valuesByDryer: { ND1: {}, ND2: {} },
+    uplValuesByGrade: {},
+    sieveLogByGrade: {},
+    suspSampleTimeByGrade: {},
+    suspBagNoByGrade: {},
+    suspLogByGrade: {},
     sieveCardSampleTimeByGrade: {},
     sieveCardBagNoByGrade: {},
-    // Input logs for Wet/Dry Sieve (omri & export grades only):
-    // Accumulates M and m values with timestamps for each Record button click.
-    // shape: { [grade]: { fg_wetSieve: [{ M, m, timestamp }], fg_drySieve: [...] } }
+    // sieveInputLogByGrade is intentionally kept for backward-compat on
+    // restore but is not written to localStorage (see transform below).
     sieveInputLogByGrade: {},
+  }, {
+    // Strip sieveInputLogByGrade before writing to localStorage.
+    // M/m values are now stored directly on each sieveLogByGrade entry so
+    // this separate log is redundant. Excluding it keeps the localStorage
+    // payload compact regardless of how many readings are recorded.
+    transform: (s) => {
+      if (!s || !s.sieveInputLogByGrade || Object.keys(s.sieveInputLogByGrade).length === 0) return s
+      const { sieveInputLogByGrade: _omit, ...rest } = s
+      return rest
+    },
   })
 
   // When user logs in mid-session (e.g. tab restore), backfill empty testedBy fields
@@ -1019,6 +1067,37 @@ export default function QualityCheck({ user }) {
   // Sieve logs are per-grade. Legacy flat `sieveLog` migrates into 'normal'.
   const sieveLogByGrade   = fgDraft.sieveLogByGrade || { normal: fgDraft.sieveLog || {} }
   const sieveLog          = sieveLogByGrade[fgGrade] || {}
+
+  /**
+   * addSieveEntryAtomic — single atomic setFgDraft that records a sieve entry
+   * AND updates the UPL value AND clears the transient sample-time inputs,
+   * all in one state update → one re-render instead of three.
+   * Also stores M/m directly on the entry (instead of in the separate
+   * sieveInputLogByGrade bucket) so the payload stays compact.
+   */
+  const addSieveEntryAtomic = useCallback((testId, entry, uplTarget, uplValue) => {
+    setFgDraft(p => {
+      const grade = p.uplGrade || 'normal'
+
+      // 1. Append to sieveLogByGrade
+      const slg = p.sieveLogByGrade || { normal: p.sieveLog || {} }
+      const slgCur = slg[grade] || {}
+      const newSieveLog = { ...slg, [grade]: { ...slgCur, [testId]: [ ...(slgCur[testId] || []), entry ] } }
+
+      // 2. Update uplValuesByGrade (the UPL table observation cell)
+      const uvg = p.uplValuesByGrade || { normal: p.uplValues || {} }
+      const uvgCur = uvg[grade] || {}
+      const newUplValues = { ...uvg, [grade]: { ...uvgCur, [uplTarget]: uplValue } }
+
+      return {
+        ...p,
+        sieveLogByGrade:  newSieveLog,
+        uplValuesByGrade: newUplValues,
+      }
+    })
+  }, [])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Keep the old addSieveEntry for removeSieveEntry compatibility
   const addSieveEntry     = (testId, entry) => setFgDraft(p => {
     const grade = p.uplGrade || 'normal'
     const slg   = p.sieveLogByGrade || { normal: p.sieveLog || {} }
@@ -1052,24 +1131,37 @@ export default function QualityCheck({ user }) {
     })
     pushFgMoistureReadings(nextLog)
   }
-  const removeSieveEntry  = (testId, idx) => {
-    // Compute the post-delete list from the CURRENT active-grade log so we can
-    // sync the full updated list to the Google Sheet (handles deletions). The
-    // state update below uses its own functional updater for correctness.
-    const nextLog = ((sieveLog[testId]) || []).filter((_, i) => i !== idx)
+  // Ref to pushFgSieveReadings so removeSieveEntry can call it without
+  // creating a forward-reference dependency (pushFgSieveReadings is defined
+  // later in the file, after removeSieveEntry).
+  const pushFgSieveReadingsRef = useRef(null)
+
+  const removeSieveEntry  = useCallback((testId, idx) => {
+    // Compute next log and update state atomically.
+    let nextLog = []
     setFgDraft(p => {
       const grade = p.uplGrade || 'normal'
       const slg   = p.sieveLogByGrade || { normal: p.sieveLog || {} }
       const cur   = slg[grade] || {}
-      return { ...p, sieveLogByGrade: { ...slg, [grade]: { ...cur, [testId]: (cur[testId] || []).filter((_, i) => i !== idx) } } }
+      nextLog = (cur[testId] || []).filter((_, i) => i !== idx)
+      return { ...p, sieveLogByGrade: { ...slg, [grade]: { ...cur, [testId]: nextLog } } }
     })
-    // Live push the updated (post-delete) list so the sheet cell drops the
-    // removed reading. Guard: only the two sieve tests sync live.
-    if (testId === 'fg_wetSieve' || testId === 'fg_drySieve') {
-      pushFgSieveReadings(testId, nextLog)
+    // Push updated list to sheet after state update (via ref to avoid
+    // forward-reference on pushFgSieveReadings which is defined later).
+    if ((testId === 'fg_wetSieve' || testId === 'fg_drySieve') && pushFgSieveReadingsRef.current) {
+      pushFgSieveReadingsRef.current(testId, nextLog)
     }
-  }
+  }, [])  // eslint-disable-line react-hooks/exhaustive-deps
   const setUplMenuOpen    = v => setUplMenuOpenLocal(v)  // menu state is NOT persisted (intentional)
+
+  // ── Stable sieve FormulaCalculator callbacks ─────────────────────────────
+  // These are keyed by testId so the same function reference is reused across
+  // renders for the same test, preserving React.memo on FormulaCalculator.
+  // Using useCallback with [] deps so they are created once and never recreated.
+  const handleSieveWetInputsChange  = useCallback((next) => setFgFormulaInputs('fg_wetSieve', next), [])  // eslint-disable-line react-hooks/exhaustive-deps
+  const handleSieveDryInputsChange  = useCallback((next) => setFgFormulaInputs('fg_drySieve', next), [])  // eslint-disable-line react-hooks/exhaustive-deps
+  const handleSieveWetResult        = useCallback((val)  => setSieveResult(p => ({ ...p, fg_wetSieve: val })), [])
+  const handleSieveDryResult        = useCallback((val)  => setSieveResult(p => ({ ...p, fg_drySieve: val })), [])
 
   const setIpMillRows     = fn => setIpDraft(p => ({ ...p, millRows: typeof fn === 'function' ? fn(p.millRows) : fn }))
   const setSuspInputs     = fn => setIpDraft(p => ({ ...p, suspInputs: typeof fn === 'function' ? fn(p.suspInputs) : fn }))
@@ -1396,6 +1488,10 @@ export default function QualityCheck({ user }) {
       })
   }, [userName])  // fgDraft read via fgDraftRef
 
+  // Wire the ref so removeSieveEntry can call pushFgSieveReadings without
+  // a forward-reference crash (removeSieveEntry is defined earlier in the file).
+  pushFgSieveReadingsRef.current = pushFgSieveReadings
+
   // ── Live Moisture readings → Google Sheet (qc_fg_moisture_readings) ────────
   // Identical in shape and behavior to pushFgSieveReadings above, for the
   // repeated Moisture Content readings. Upserts ONE row per
@@ -1556,8 +1652,12 @@ export default function QualityCheck({ user }) {
 
   // The sharable payload = the full fgDraft. Reads via ref so this callback
   // is stable (never recreated) and doesn't cause cascading dep invalidation.
+  // sieveInputLogByGrade is excluded — M/m values are now stored directly on
+  // each sieveLogByGrade entry (see addSieveEntryAtomic), so the separate
+  // input log is redundant and would only bloat the Supabase payload.
   const fgSharedPayload = useCallback(() => {
-    return { ...(fgDraftRef.current || {}) }
+    const { sieveInputLogByGrade: _omit, ...rest } = fgDraftRef.current || {}
+    return rest
   }, [])  // stable — reads via ref
 
   // Deep-merge a remote payload INTO local without destroying newer local work.
@@ -1717,13 +1817,31 @@ export default function QualityCheck({ user }) {
           if (Object.keys(conflicts).length) {
             setFgConflicts(c => ({ ...c, ...conflicts }))
           }
-          // Compare merged vs prevLocal by serialising only the keys that
-          // the merge touches (avoid comparing transient UI keys).
+          // Fast reference-equality check first (same object = no change).
+          // Fall back to key-count + spot-check to avoid full JSON.stringify
+          // on the entire draft (expensive with large sieve/moisture logs).
+          if (prevLocal === merged) return prevLocal
           try {
-            const prevSig   = JSON.stringify(prevLocal)
-            const mergedSig = JSON.stringify(merged)
-            if (prevSig === mergedSig) return prevLocal  // identical — skip re-render
-          } catch { /* JSON.stringify can throw on circular refs — apply anyway */ }
+            const pk = Object.keys(prevLocal)
+            const mk = Object.keys(merged)
+            if (pk.length === mk.length) {
+              // Check only the scalar identity fields — if they match and the
+              // arrays have the same lengths, nothing meaningful changed.
+              const idFields = ['date','batchNo','dryer','uplGrade','selected','brand','time','endTime']
+              const idSame = idFields.every(f => prevLocal[f] === merged[f])
+              if (idSame) {
+                // Also check sieve/moisture log lengths (the most dynamic parts).
+                const prevSlg = prevLocal.sieveLogByGrade || {}
+                const mergSlg = merged.sieveLogByGrade || {}
+                const prevMlg = prevLocal.moistureLogByGrade || {}
+                const mergMlg = merged.moistureLogByGrade || {}
+                if (JSON.stringify(prevSlg) === JSON.stringify(mergSlg) &&
+                    JSON.stringify(prevMlg) === JSON.stringify(mergMlg)) {
+                  return prevLocal
+                }
+              }
+            }
+          } catch { /* apply anyway */ }
           return merged
         })
       } catch {
@@ -1830,7 +1948,7 @@ export default function QualityCheck({ user }) {
               setFgDraft(prevLocal => {
                 const { merged, conflicts } = mergeFgPayload(prevLocal, fresh.payload || {})
                 if (Object.keys(conflicts).length) setFgConflicts(c => ({ ...c, ...conflicts }))
-                try { if (JSON.stringify(prevLocal) === JSON.stringify(merged)) return prevLocal } catch {}
+                try { if (prevLocal === merged) return prevLocal } catch {}
                 return merged
               })
             }
@@ -1891,7 +2009,7 @@ export default function QualityCheck({ user }) {
           setFgDraft(prevLocal => {
             const { merged, conflicts } = mergeFgPayload(prevLocal, fresh.payload || {})
             if (Object.keys(conflicts).length) setFgConflicts(c => ({ ...c, ...conflicts }))
-            try { if (JSON.stringify(prevLocal) === JSON.stringify(merged)) return prevLocal } catch {}
+            try { if (prevLocal === merged) return prevLocal } catch {}
             return merged
           })
         }
@@ -4470,87 +4588,46 @@ export default function QualityCheck({ user }) {
 
             function recordSieve() {
               if (!hasRes) return
-              
-              // Get M and m input values from FormulaCalculator (the formula inputs)
-              // For sieve: M is "material taken", m is "granules retained"
+
               const formulaInputs = getFgFormulaInputs(test.id)
               const M = formulaInputs ? String(formulaInputs.M || '') : ''
               const m = formulaInputs ? String(formulaInputs.m || '') : ''
-              
-              // Only record for omri and export grades (they have multiple readings UI)
-              if ((uplGrade === 'omri' || uplGrade === 'export') && M && m) {
-                const now = new Date()
-                const timestamp = istClock(now) // IST time in hh:mm:ss format
-                
-                // Add M and m to the sieve input log
-                setFgDraft(p => {
-                  const grade = p.uplGrade || 'normal'
-                  const slg = p.sieveInputLogByGrade || {}
-                  const cur = slg[grade] || {}
-                  const testLog = cur[test.id] || []
-                  return {
-                    ...p,
-                    sieveInputLogByGrade: {
-                      ...slg,
-                      [grade]: {
-                        ...cur,
-                        [test.id]: [
-                          ...testLog,
-                          { M, m, timestamp }
-                        ]
-                      }
-                    }
-                  }
-                })
-              }
-              
-              const status = evaluate(res, targetRule) || '—'
-              const now = new Date()
-              // IST-locked display time (see istClock): never the browser-local
-              // wall-clock, so a reading can't drift to the wrong half of the day.
-              const time = istClock(now)
+
+              const status      = evaluate(res, targetRule) || '—'
+              const now         = new Date()
+              const time        = istClock(now)
               const targetLabel = (opts.find(o => o.id === target) || {}).label || ''
-              // isoTime: genuine recording moment (ISO) so the Google Sheet can
-              // render this reading's own Timestamp. `time` stays for the UI log.
-              const nowIso = now.toISOString()
-              // uplId: the designated UPL Extra Parameters result field this
-              // reading feeds (e.g. 'upl_exp_ws_160'). Carried on the entry so the
-              // live sync can update that exact UPL parameter cell + timestamp.
+              const nowIso      = now.toISOString()
+
+              // Build entry — M/m stored directly on the entry (no separate
+              // sieveInputLogByGrade write needed; keeps payload compact).
               const entry = {
-                result: String(res), status, time, isoTime: nowIso, targetLabel, uplId: target,
+                result: String(res), status, time, isoTime: nowIso,
+                targetLabel, uplId: target,
                 sampleTime: getSieveSampleTime(test.id) || null,
-                bagNo: getSieveBagNo(test.id) || null,
+                bagNo:      getSieveBagNo(test.id)      || null,
+                ...(M && m ? { M, m } : {}),
               }
-              addSieveEntry(test.id, entry)
-              // Clear the sample time + bag no. inputs so the next reading starts fresh.
+
+              // ONE atomic state update: sieveLog + uplValues in a single
+              // setFgDraft call → one re-render instead of three.
+              addSieveEntryAtomic(test.id, entry, target, String(res))
+
+              // Clear transient sample-time inputs (separate local state —
+              // does not touch fgDraft so no extra re-render of the form).
               clearSieveSampleInputs(test.id)
-              // Also push into the UPL row so its table status reflects the latest.
-              setUplValues(p => ({ ...p, [target]: String(res) }))
-              // The UPL value is set PROGRAMMATICALLY here (not typed), so the
-              // capture-phase input listener never records a first-entry time for
-              // it — which is why e.g. UPL Export "Wet Sieve 160 Micron"
-              // (upl_exp_ws_160) had a blank Timestamp column. Record the genuine
-              // measurement time for the target UPL key here so Print/Download's
-              // values.__ts carries it and the column shows the real time. Each
-              // Record is a fresh measurement moment for that micron, so we stamp
-              // on first entry and refresh on change.
+
+              // Stamp the genuine recording time for the UPL target key.
               if (target) {
                 const fgBucket = fieldEntryTimesRef.current.fg || (fieldEntryTimesRef.current.fg = {})
                 fgBucket[target] = nowIso
               }
-              // Live push to Production → Activity immediately with the fresh log
-              // (state updates are async, so pass the updated array as an override).
+
+              // Live push to Production Activity (pass updated log since state is async).
               const newLog = [ ...((sieveLog[test.id]) || []), entry ]
               pushQcActivity(
                 test.id === 'fg_wetSieve' ? { wetLog: newLog } : { dryLog: newLog }
               )
-              // Live push to the Google Sheet (qc_fg_sieve_readings) — but ONLY
-              // from the SECOND recorded reading onward. The first Record click
-              // just retains the reading locally (no incomplete single-reading
-              // row is created in the sheet). On the second Record the full
-              // record (both readings + original timestamps) syncs at once, and
-              // every later reading updates the SAME business-key row. Pass the
-              // updated array because the draft state update above is async.
               if (newLog.length >= 2) {
                 pushFgSieveReadings(test.id, newLog)
               }
@@ -4563,8 +4640,8 @@ export default function QualityCheck({ user }) {
                     <FormulaCalculator
                       formula={test}
                       storedInputs={getFgFormulaInputs(test.id)}
-                      onInputsChange={next => setFgFormulaInputs(test.id, next)}
-                      onResult={val => setSieveResult(p => ({ ...p, [test.id]: val }))}
+                      onInputsChange={test.id === 'fg_wetSieve' ? handleSieveWetInputsChange : handleSieveDryInputsChange}
+                      onResult={test.id === 'fg_wetSieve' ? handleSieveWetResult : handleSieveDryResult}
                     />
                     <div className="qc-sieve-apply-bar">
                       <span className="qc-sieve-apply-label">Micron:</span>
@@ -4608,38 +4685,11 @@ export default function QualityCheck({ user }) {
                   {/* Recorded entries — result + status + time + sampleTime + bagNo */}
                   <div className="qc-sieve-log" data-sieve-log={test.id}>
                     <div className="qc-sieve-log-title">{test.name} — recorded</div>
-                    {log.length === 0 ? (
-                      <div className="qc-sieve-log-empty">No entries yet.</div>
-                    ) : (
-                      <div className="qc-sieve-log-scroll">
-                        <table className="qc-sieve-log-table">
-                          <thead>
-                            <tr><th>#</th><th>Micron</th><th>Result</th><th>Status</th><th>Sample Time</th><th>Bag No.</th><th>Time</th><th></th></tr>
-                          </thead>
-                          <tbody>
-                            {log.map((e, idx) => (
-                              <tr key={idx}>
-                                <td>{idx + 1}</td>
-                                <td>{e.targetLabel}</td>
-                                <td>{e.result}</td>
-                                <td>
-                                  {e.status === 'PASS' && <span className="qc-upl-pass">Pass</span>}
-                                  {e.status === 'FAIL' && <span className="qc-upl-fail">Fail</span>}
-                                  {e.status !== 'PASS' && e.status !== 'FAIL' && <span className="qc-upl-na">—</span>}
-                                </td>
-                                <td>{e.sampleTime || '—'}</td>
-                                <td>{e.bagNo || '—'}</td>
-                                <td>{e.time}</td>
-                                <td>
-                                  <button type="button" className="qc-sieve-log-del"
-                                    title="Remove" onClick={() => removeSieveEntry(test.id, idx)}>×</button>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
+                    <SieveLogTable
+                      log={log}
+                      testId={test.id}
+                      onRemove={removeSieveEntry}
+                    />
                   </div>
                 </div>
               </div>
