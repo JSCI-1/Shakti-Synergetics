@@ -872,29 +872,6 @@ export default function QualityCheck({ user }) {
     const next = (v || '')
     if (prev === next) { setFgDraft(p => ({ ...p, batchNo: v })); return }
 
-    // Flush any pending debounced formula inputs before clearing the batch
-    if (fgFormulaInputsTimerRef.current) {
-      clearTimeout(fgFormulaInputsTimerRef.current)
-      fgFormulaInputsTimerRef.current = null
-      
-      // Apply any pending updates immediately
-      const pending = fgFormulaInputsDebounceRef.current
-      fgFormulaInputsDebounceRef.current = {}
-      
-      if (Object.keys(pending).length > 0) {
-        setFgDraft(p => {
-          const grade = p.uplGrade || 'normal'
-          const fbg   = p.fgFormulaInputsByGrade || {}
-          const curG  = fbg[grade] || {}
-          const merged = { ...curG }
-          Object.entries(pending).forEach(([formulaId, value]) => {
-            merged[formulaId] = value
-          })
-          return { ...p, fgFormulaInputsByGrade: { ...fbg, [grade]: merged } }
-        })
-      }
-    }
-
     // Batch changed → we are on a DIFFERENT batch now. Clear the shared-draft
     // conflict banner + rebind so the new batch's draft loads cleanly (no false
     // conflict against lingering old values), and reset this tab's entry-time
@@ -959,45 +936,12 @@ export default function QualityCheck({ user }) {
   const EMPTY_INPUTS = useRef({}).current
   const getFgFormulaInputs = fid =>
     (fgFormulaInputsByGrade[fgGrade] && fgFormulaInputsByGrade[fgGrade][fid]) || EMPTY_INPUTS
-  
-  // ── DEBOUNCE: Prevent render cascade from rapid formula input changes ──
-  // Store pending updates in a ref; flush them after 250ms of inactivity.
-  // This breaks the keystroke → setState → remount → recalc → setState loop
-  // by grouping multiple rapid updates into one state change.
-  const fgFormulaInputsDebounceRef = useRef({})
-  const fgFormulaInputsTimerRef = useRef(null)
-  
-  const setFgFormulaInputs = useCallback((fid, next) => {
-    // Store the update pending
-    fgFormulaInputsDebounceRef.current[fid] = next
-    
-    // Clear any existing timer
-    if (fgFormulaInputsTimerRef.current) {
-      clearTimeout(fgFormulaInputsTimerRef.current)
-    }
-    
-    // Set a new timer to flush after 250ms of silence
-    fgFormulaInputsTimerRef.current = setTimeout(() => {
-      const pending = fgFormulaInputsDebounceRef.current
-      fgFormulaInputsDebounceRef.current = {}
-      fgFormulaInputsTimerRef.current = null
-      
-      // Apply all pending updates in ONE setState call
-      setFgDraft(p => {
-        const grade = p.uplGrade || 'normal'
-        const fbg   = p.fgFormulaInputsByGrade || {}
-        const curG  = fbg[grade] || {}
-        
-        // Merge all pending updates into the current grade's inputs
-        const merged = { ...curG }
-        Object.entries(pending).forEach(([formulaId, value]) => {
-          merged[formulaId] = value
-        })
-        
-        return { ...p, fgFormulaInputsByGrade: { ...fbg, [grade]: merged } }
-      })
-    }, 250)  // Wait 250ms after last keystroke before updating state
-  }, [])
+  const setFgFormulaInputs = (fid, next) => setFgDraft(p => {
+    const grade = p.uplGrade || 'normal'
+    const fbg   = p.fgFormulaInputsByGrade || {}
+    const curG  = fbg[grade] || {}
+    return { ...p, fgFormulaInputsByGrade: { ...fbg, [grade]: { ...curG, [fid]: next } } }
+  })
 
   // ── Suspensibility Sample Time + Bag No. per-grade ──────────────────────────
   // Persisted in draft so a page refresh does not lose the entered values.
@@ -3556,16 +3500,17 @@ export default function QualityCheck({ user }) {
       }
 
       try {
-        // Use upsert with the table's unique constraint columns so insert and
-        // update are handled atomically — no 409 conflicts on grade/dryer switches.
+        // Upsert using the full unique key: (uid, tab, batch_no, date, material, grade)
+        // Previously used insert+update which broke because the update filter was missing
+        // grade and material — causing 0 rows matched → insert retried → 409 → infinite loop.
         const { error: upsertError } = await supabase
           .from('qc_live_draft')
-          .upsert(row, { onConflict: 'uid,tab,batch_no,date' })
+          .upsert([row], { onConflict: 'uid,tab,batch_no,date,material,grade' })
 
         if (upsertError) {
           console.warn('[Push] Upsert Error:', upsertError.message)
         } else {
-          console.log(`[Push] ✅ ${tab}:${batchNo}`)
+          console.log(`[Push] ✅ ${tab}:${batchNo} (upserted)`)
         }
       } catch (err) {
         console.error('[Push] EXCEPTION:', err.message)
@@ -3915,20 +3860,20 @@ export default function QualityCheck({ user }) {
 
   useEffect(() => {
     scheduleLivePush('fg')
-  }, [fgDraft, fgDryer, uplGrade, fgBatchNo, date, suspLog, moistureLog, sieveLog,
+  // Use stable per-field signals instead of the entire fgDraft object.
+  // fgDraft as a dependency caused this effect to fire on EVERY state update
+  // (including the shared-draft autosave merges), which caused pushLiveActivity
+  // to run continuously. The upsert then hit the unique constraint (409) and
+  // the failed insert+update cycle created an infinite network request loop.
+  }, [fgBatchNo, date, fgDryer, uplGrade, fgMoistureVal, suspResult,
+      moistureLogSig, wetSieveLogSig, drySieveLogSig,
       fgSulphurResult, fgBulkResult, suspSampleTime, suspBagNo])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // Housekeeping on mount.
   useEffect(() => {
     if (!supabaseReady || !supabase) return
     Promise.resolve(supabase.rpc('qc_live_draft_cleanup')).catch(() => {})
-    return () => {
-      Object.values(liveTimerRef.current).forEach(t => clearTimeout(t))
-      // Clean up FG formula inputs debounce timer on unmount
-      if (fgFormulaInputsTimerRef.current) {
-        clearTimeout(fgFormulaInputsTimerRef.current)
-      }
-    }
+    return () => Object.values(liveTimerRef.current).forEach(t => clearTimeout(t))
   }, [])  // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handlePrint() {
