@@ -1,8 +1,8 @@
-import React from 'react'
+import React, { memo } from 'react'
 import ResultBadge from './ResultBadge.jsx'
 import { evaluate } from '../../utils/qualityUtils.js'
 
-export default function SpecTable({ params, values, onChange }) {
+export default memo(function SpecTable({ params, values, onChange }) {
   const hasAnyRule = params.some(p => p.rule)
 
   return (
@@ -77,4 +77,4 @@ export default function SpecTable({ params, values, onChange }) {
       </table>
     </div>
   )
-}
+})

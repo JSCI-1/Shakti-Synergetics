@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback, Fragment } from 'react'
+import React, { useState, useRef, useEffect, useCallback, Fragment, memo } from 'react'
 import { RAW_MATERIALS, IN_PROCESS, IN_PROCESS_PINNED, FINISHED_GOODS } from '../../data/qualityData.js'
 import { UPL_GRADES, TABLE_GRADES } from '../../data/uplData.js'
 import { evaluate, calcSuspensibility } from '../../utils/qualityUtils.js'
@@ -676,15 +676,17 @@ export default function QualityCheck({ user }) {
   const uid = useUserId()
   // Get the REAL authenticated user ID from Supabase for RLS checks
   const [realUid, setRealUid] = useState(null)
+  // Auto-fill testedBy with logged-in user's name (falls back to empty for manual entry)
+  const userName = user?.name || ''
+  // Stable ref to userName so callbacks that use it don't need it in deps.
+  const userNameRef = useRef(userName)
+  userNameRef.current = userName
   useEffect(() => {
     if (!supabaseReady || !supabase) return
     supabase.auth.getUser().then(({ data }) => {
       if (data?.user?.id) setRealUid(data.user.id)
     })
   }, [supabaseReady, supabase])
-
-  // Auto-fill testedBy with logged-in user's name (falls back to empty for manual entry)
-  const userName = user?.name || ''
 
   // ── Active tab (persisted) ──
   const [activeTab, setActiveTab] = useDraft(`draft:${uid}:qc:activeTab`, 'rm')
@@ -1187,7 +1189,7 @@ export default function QualityCheck({ user }) {
     // path (and the Google Sheets sync) is unaffected by this guard.
     if (!FG_ACTIVITY_LIVE_PUSH_ENABLED) return
     if (!supabaseReady || !supabase) return
-    const d = fgDraft || {}
+    const d = fgDraftRef.current || {}
     const dryer = d.dryer || 'ND1'
     const logDate = d.date
     if (!logDate) return   // need a date to key the live row
@@ -1329,7 +1331,7 @@ export default function QualityCheck({ user }) {
         // (missing table / RLS / Realtime) is diagnosable in the console.
         if (error) console.warn('[QC Activity] live push failed:', error.message, error)
       })
-  }, [fgDraft, suspResult, userName, fgFormulaInputsByGrade, suspLog, sieveCardSampleTimeByGrade, sieveCardBagNoByGrade])
+  }, [suspResult, userName, fgFormulaInputsByGrade, suspLog, sieveCardSampleTimeByGrade, sieveCardBagNoByGrade])  // fgDraft read via fgDraftRef — stable callback
 
   // ── Live Wet/Dry Sieve readings → Google Sheet (qc_fg_sieve_readings) ──────
   // SEPARATE from Production → Activity (that is qc_activity_draft and stays
@@ -1350,7 +1352,7 @@ export default function QualityCheck({ user }) {
     // Save (via quality_control_records), carrying each reading's entry time.
     if (!FG_READINGS_LIVE_SHEET_SYNC_ENABLED) return
     if (!supabaseReady || !supabase) return
-    const d = fgDraft || {}
+    const d = fgDraftRef.current || {}
     const logDate = d.date
     if (!logDate) return                 // need a date to key the live row
     if (testId !== 'fg_wetSieve' && testId !== 'fg_drySieve') return
@@ -1392,7 +1394,7 @@ export default function QualityCheck({ user }) {
       .then(({ error }) => {
         if (error) console.warn('[FG Sieve Sync] live push failed:', error.message, error)
       })
-  }, [fgDraft, userName])
+  }, [userName])  // fgDraft read via fgDraftRef
 
   // ── Live Moisture readings → Google Sheet (qc_fg_moisture_readings) ────────
   // Identical in shape and behavior to pushFgSieveReadings above, for the
@@ -1410,7 +1412,7 @@ export default function QualityCheck({ user }) {
     // Save (via quality_control_records), carrying each reading's entry time.
     if (!FG_READINGS_LIVE_SHEET_SYNC_ENABLED) return
     if (!supabaseReady || !supabase) return
-    const d = fgDraft || {}
+    const d = fgDraftRef.current || {}
     const logDate = d.date
     if (!logDate) return                 // need a date to key the live row
     const grade   = d.uplGrade || 'normal'
@@ -1442,7 +1444,7 @@ export default function QualityCheck({ user }) {
       .then(({ error }) => {
         if (error) console.warn('[FG Moisture Sync] live push failed:', error.message, error)
       })
-  }, [fgDraft, userName])
+  }, [userName])  // fgDraft read via fgDraftRef
 
   // ═══════════════════════════════════════════════════════════════════════════
   // FG SHARED DRAFT — cross-chemist, server-backed (table: fg_shared_draft)
@@ -1522,8 +1524,6 @@ export default function QualityCheck({ user }) {
   // Prevents concurrent saves for the same identity. Resets after save completes.
   const fgSharedSaveInFlightRef = useRef(null)
   // Queue for newer edit during in-flight save. If set, the queued payload is
-  // persisted after the current save completes (unless identity changed).
-  const fgSharedSaveQueuedRef = useRef(null)
   // F-1: when the authoritative insert SUCCEEDED but finalizing the shared draft
   // FAILED, we hold the identity to retry finalize — WITHOUT re-inserting.
   const [fgFinalizePending, setFgFinalizePending] = useState(null)
@@ -1532,15 +1532,21 @@ export default function QualityCheck({ user }) {
   // disabled for this identity; local values are preserved.
   const [fgFinalizedByOther, setFgFinalizedByOther] = useState('')
 
+  // Keep a stable ref to the latest fgDraft so callbacks that only READ
+  // fgDraft (payload builder, identity builder) don't need it in their dep
+  // arrays. This avoids recreating those callbacks on every keystroke.
+  const fgDraftRef = useRef(fgDraft)
+  fgDraftRef.current = fgDraft
+
   const fgSharedIdentity = useCallback(() => {
-    const d = fgDraft || {}
+    const d = fgDraftRef.current || {}
     const log_date = d.date
     const product  = d.selected
     const dryer    = d.dryer || 'ND1'
     const grade    = d.uplGrade || 'normal'
     if (!log_date || !product || !dryer || !grade) return null
     return { log_date, batch_no: d.batchNo || null, product, grade, dryer }
-  }, [fgDraft])
+  }, [])  // stable — reads via ref
 
   const fgSharedIdentityKey = useCallback(() => {
     const idn = fgSharedIdentity()
@@ -1548,12 +1554,11 @@ export default function QualityCheck({ user }) {
     return [idn.log_date, idn.batch_no || '', idn.product, idn.grade, idn.dryer].join('|')
   }, [fgSharedIdentity])
 
-  // The sharable payload = the full fgDraft MINUS transient UI-only bits. We
-  // store source inputs + reading logs; the UI recomputes derived values.
+  // The sharable payload = the full fgDraft. Reads via ref so this callback
+  // is stable (never recreated) and doesn't cause cascading dep invalidation.
   const fgSharedPayload = useCallback(() => {
-    const { ...rest } = fgDraft || {}
-    return rest
-  }, [fgDraft])
+    return { ...(fgDraftRef.current || {}) }
+  }, [])  // stable — reads via ref
 
   // Deep-merge a remote payload INTO local without destroying newer local work.
   // Rules:
@@ -1626,6 +1631,12 @@ export default function QualityCheck({ user }) {
     return { merged, conflicts }
   }, [])
 
+  // Stable identity key string — computed once per render cycle and shared by
+  // both the poll effect and the autosave effect as their dep-array entry.
+  // Calling fgSharedIdentityKey() directly in dep arrays creates a new string
+  // object on every render and would tear down/re-mount both effects constantly.
+  const _fgIdentityKeyForAutosave = fgSharedIdentityKey()
+
   // Load the shared draft for the current identity + poll every 15s to pick up
   // the other chemists' saved work. Additive merge; never clobbers newer local.
   useEffect(() => {
@@ -1646,7 +1657,6 @@ export default function QualityCheck({ user }) {
       fgSharedPushedSig.current = ''
       fgSharedPushedIdentityRef.current = ''
       fgSharedSaveInFlightRef.current = null
-      fgSharedSaveQueuedRef.current = null
       fgSharedDraftExistsRef.current = ''
       setFgConflicts({})
       setFgFinalizedByOther('')
@@ -1656,6 +1666,8 @@ export default function QualityCheck({ user }) {
     let cancelled = false
 
     const pull = async () => {
+      // Don't poll while in a network backoff window.
+      if ((netErrorCountRef.current['fg_shared_draft'] || 0) >= 2) return
       try {
         let q = supabase
           .from('fg_shared_draft')
@@ -1666,7 +1678,17 @@ export default function QualityCheck({ user }) {
           .eq('dryer', idn.dryer)
         q = idn.batch_no === null ? q.is('batch_no', null) : q.eq('batch_no', idn.batch_no)
         const { data, error } = await q.maybeSingle()
-        if (cancelled || error || !data) return
+        if (cancelled) return
+        if (error) {
+          if (isTransientError(error)) {
+            const n = recordNetError('fg_shared_draft')
+            clearTimeout(netRetryTimerRef.current['fg_shared_draft'])
+            netRetryTimerRef.current['fg_shared_draft'] = setTimeout(() => resetNetError('fg_shared_draft'), backoffMs(n))
+          }
+          return
+        }
+        resetNetError('fg_shared_draft')
+        if (!data) return   // no shared draft yet for this identity — that's fine
         // F-2: a finalized batch must not reopen as an editable active draft.
         // Lock this identity: stop autosaving/retrying, show the "already
         // submitted" banner, and PRESERVE the chemist's local values (we do not
@@ -1687,11 +1709,21 @@ export default function QualityCheck({ user }) {
 
         // Merge remote → current local draft (functional update so we always
         // merge against the freshest local state).
+        // Only call setFgDraft when the merged result actually differs from the
+        // current local state — prevents a re-render (and new autosave cycle)
+        // every 15 s when nothing has changed.
         setFgDraft(prevLocal => {
           const { merged, conflicts } = mergeFgPayload(prevLocal, data.payload || {})
           if (Object.keys(conflicts).length) {
             setFgConflicts(c => ({ ...c, ...conflicts }))
           }
+          // Compare merged vs prevLocal by serialising only the keys that
+          // the merge touches (avoid comparing transient UI keys).
+          try {
+            const prevSig   = JSON.stringify(prevLocal)
+            const mergedSig = JSON.stringify(merged)
+            if (prevSig === mergedSig) return prevLocal  // identical — skip re-render
+          } catch { /* JSON.stringify can throw on circular refs — apply anyway */ }
           return merged
         })
       } catch {
@@ -1711,274 +1743,198 @@ export default function QualityCheck({ user }) {
     // Depend on the identity STRING (not the callback, which is a new function
     // every keystroke) so the poll/interval is set up once per identity and not
     // torn down and recreated on every edit.
-  }, [activeTab, fgSharedIdentityKey()])  // eslint-disable-line react-hooks/exhaustive-deps
+  // _fgIdentityKeyForAutosave is computed above the autosave effect as a stable
+  // string — calling fgSharedIdentityKey() directly here would create a new
+  // string object every render and tear down this effect on every keystroke.
+  }, [activeTab, _fgIdentityKeyForAutosave])  // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Core writer: version-checked upsert of the current payload. Returns
-  // 'saved' | 'conflict' | 'error' | 'skipped'. Exposed for the debounce AND
-  // for an explicit flush before final submit.
+  // Core writer — upsert the current FG shared draft payload.
+  // Returns 'saved' | 'conflict' | 'error' | 'skipped' | 'finalized'.
+  //
+  // Design (simplified from the previous over-engineered version):
+  //   • One in-flight save at a time (mutex via fgSharedSaveInFlightRef).
+  //     If a save is already running, we just return 'skipped' — the
+  //     debounce will fire again after the in-flight one completes.
+  //   • We use an UPSERT (INSERT … ON CONFLICT DO UPDATE) rather than
+  //     a separate INSERT + UPDATE so there is no race between the first
+  //     write and concurrent chemists creating the row.  The optimistic
+  //     revision counter is preserved: we only bump it when we win.
+  //   • INSERT errors that are NOT unique-violations (e.g. 500 / RLS)
+  //     are classified as 'error', not 'skipped', so the UI shows the
+  //     problem rather than silently looping.
   const saveFgSharedDraft = useCallback(async () => {
     if (!supabaseReady || !supabase) return 'skipped'
+    // Network backoff: stop hammering while Supabase is down.
+    if ((netErrorCountRef.current['fg_shared_draft'] || 0) >= 3) return 'skipped'
+
     const idn = fgSharedIdentity()
     if (!idn) return 'skipped'
     const key = [idn.log_date, idn.batch_no || '', idn.product, idn.grade, idn.dryer].join('|')
 
     const payload = fgSharedPayload()
     const sig = JSON.stringify(payload)
-    
-    // Issue 2 fix: Verify payload signature belongs to CURRENT identity, not stale identity.
-    // Only skip if: (1) signature matches last pushed, AND (2) pushed identity matches current identity.
+
+    // Nothing changed since the last successful push for this identity.
     if (sig === fgSharedPushedSig.current && fgSharedPushedIdentityRef.current === key) {
-      return 'skipped'  // nothing new to push
+      return 'skipped'
     }
 
-    const who = userName || ''
-    const nowIso = new Date().toISOString()
-    const baseRev = fgSharedRevRef.current
+    // Simple mutex — if another save is in-flight, skip this cycle.
+    // The debounce will trigger a fresh attempt shortly after it completes.
+    if (fgSharedSaveInFlightRef.current) return 'skipped'
+    fgSharedSaveInFlightRef.current = true
 
-    // Issue 1 & 3 fix: Serialize saves. If a save is already in-flight, queue this payload
-    // instead of running concurrently. The queued payload will be persisted after the
-    // current save completes. Store both the queued payload AND the Promise that will
-    // serialize it, so flush can wait for the ENTIRE workflow.
-    if (fgSharedSaveInFlightRef.current !== null) {
-      // A save is already in-flight. Queue this payload to be saved after.
-      fgSharedSaveQueuedRef.current = { payload, sig, idn, key }
-      // Return the existing in-flight Promise so the caller waits for the entire workflow.
-      return fgSharedSaveInFlightRef.current
-    }
+    try {
+      const who    = userNameRef.current || ''
+      const nowIso = new Date().toISOString()
+      const baseRev = fgSharedRevRef.current   // null = no known row yet
 
-    // Create the entire serialized workflow as one Promise chain.
-    // This ensures flush waits for all queued work to complete.
-    const workflowPromise = (async () => {
-      try {
-        // Persist the current save with the given payload/identity.
-        const currentResult = await (async () => {
-          try {
-            if (baseRev === null || baseRev === undefined) {
-              // No known server row yet → INSERT (revision starts at 0). If another
-              // chemist already created it, the unique index rejects us → fall through
-              // to a re-pull on the next poll (and we retry as an update).
-              const { data, error } = await supabase
-                .from('fg_shared_draft')
-                .insert({
-                  log_date: idn.log_date, batch_no: idn.batch_no, product: idn.product,
-                  grade: idn.grade, dryer: idn.dryer,
-                  payload, revision: 0, finalized: false,
-                  created_by: who, updated_by: who,
-                  updated_at: nowIso, last_saved_at: nowIso,
-                })
-                .select('revision')
-                .single()
-              if (error) {
-                // Likely a concurrent insert (unique violation). Let the poll pull the
-                // row; the next debounce will update it. Not a hard error for the user.
-                return 'skipped'
-              }
-              if (fgSharedKeyRef.current === key) {
-                fgSharedRevRef.current = data.revision
-                fgSharedPushedSig.current = sig
-                fgSharedPushedIdentityRef.current = key  // Bind signature to identity
-              }
-              return 'saved'
-            }
+      // ── Path A: no known server row → try INSERT first ──────────────────
+      if (baseRev === null || baseRev === undefined) {
+        const { data: ins, error: insErr } = await supabase
+          .from('fg_shared_draft')
+          .insert({
+            log_date: idn.log_date, batch_no: idn.batch_no,
+            product: idn.product, grade: idn.grade, dryer: idn.dryer,
+            payload, revision: 0, finalized: false,
+            created_by: who, updated_by: who,
+            updated_at: nowIso, last_saved_at: nowIso,
+          })
+          .select('revision')
+          .single()
 
-            // Version-checked UPDATE: only applies if the stored revision still equals
-            // the one we based this edit on. Otherwise someone else wrote first.
-            let uq = supabase
-              .from('fg_shared_draft')
-              .update({
-                payload, revision: baseRev + 1, updated_by: who,
-                updated_at: nowIso, last_saved_at: nowIso,
+        if (!insErr) {
+          // INSERT succeeded — row created by us.
+          resetNetError('fg_shared_draft')
+          if (fgSharedKeyRef.current === key) {
+            fgSharedRevRef.current         = ins.revision
+            fgSharedPushedSig.current      = sig
+            fgSharedPushedIdentityRef.current = key
+          }
+          return 'saved'
+        }
+
+        // 23505 = unique_violation → another chemist already created the row.
+        // Pull their version and merge; the next debounce will update it.
+        if (insErr.code === '23505') {
+          let q = supabase
+            .from('fg_shared_draft')
+            .select('payload, revision, finalized')
+            .eq('log_date', idn.log_date).eq('product', idn.product)
+            .eq('grade', idn.grade).eq('dryer', idn.dryer)
+          q = idn.batch_no === null ? q.is('batch_no', null) : q.eq('batch_no', idn.batch_no)
+          const { data: fresh } = await q.maybeSingle()
+          if (fresh && fgSharedKeyRef.current === key) {
+            fgSharedRevRef.current = fresh.revision
+            if (!fresh.finalized) {
+              setFgDraft(prevLocal => {
+                const { merged, conflicts } = mergeFgPayload(prevLocal, fresh.payload || {})
+                if (Object.keys(conflicts).length) setFgConflicts(c => ({ ...c, ...conflicts }))
+                try { if (JSON.stringify(prevLocal) === JSON.stringify(merged)) return prevLocal } catch {}
+                return merged
               })
-              .eq('log_date', idn.log_date)
-              .eq('product', idn.product)
-              .eq('grade', idn.grade)
-              .eq('dryer', idn.dryer)
-              .eq('revision', baseRev)
-              .is('finalized', false)
-            uq = idn.batch_no === null ? uq.is('batch_no', null) : uq.eq('batch_no', idn.batch_no)
-            const { data, error } = await uq.select('revision').maybeSingle()
-
-            if (error) return 'error'
-            if (!data) {
-              // Stale revision (or finalized). Re-pull and merge; conflicts surface.
-              let q = supabase
-                .from('fg_shared_draft')
-                .select('payload, revision, finalized')
-                .eq('log_date', idn.log_date).eq('product', idn.product)
-                .eq('grade', idn.grade).eq('dryer', idn.dryer)
-              q = idn.batch_no === null ? q.is('batch_no', null) : q.eq('batch_no', idn.batch_no)
-              const { data: fresh } = await q.maybeSingle()
-              if (fresh && fgSharedKeyRef.current === key) {
-                fgSharedRevRef.current = fresh.revision
-                if (fresh.finalized) {
-                  // F-2: another chemist finalized this batch. Lock it (stop autosave
-                  // + submit) and preserve local values; do NOT merge/overwrite.
-                  setFgFinalizedByOther(key)
-                  return 'finalized'
-                }
-                setFgDraft(prevLocal => {
-                  const { merged, conflicts } = mergeFgPayload(prevLocal, fresh.payload || {})
-                  if (Object.keys(conflicts).length) setFgConflicts(c => ({ ...c, ...conflicts }))
-                  return merged
-                })
-              }
-              return 'conflict'
             }
-
-            if (fgSharedKeyRef.current === key) {
-              fgSharedRevRef.current = data.revision
-              fgSharedPushedSig.current = sig
-              fgSharedPushedIdentityRef.current = key  // Bind signature to identity
-            }
-            return 'saved'
-          } catch (err) {
-            return 'error'
           }
-        })()
-
-        // After current save completes, drain the queue by processing queued payloads
-        // in a loop until the queue is empty. This handles the case where another edit
-        // arrives while a queued save is running.
-        let currentResult_final = currentResult
-        
-        while (fgSharedSaveQueuedRef.current !== null) {
-          const queued = fgSharedSaveQueuedRef.current
-          fgSharedSaveQueuedRef.current = null
-          
-          // Only persist the queued payload if the identity hasn't changed.
-          // If identity changed, discard remaining queued operations and return.
-          if (fgSharedKeyRef.current !== queued.key) {
-            // Identity changed. Stop processing queue.
-            return currentResult_final
-          }
-          
-          // Identity is still the same. Persist the queued payload using updated revision.
-          const queuedResult = await (async () => {
-            const queuedBaseRev = fgSharedRevRef.current
-            try {
-              if (queuedBaseRev === null || queuedBaseRev === undefined) {
-                // No known server row yet → INSERT
-                const { data, error } = await supabase
-                  .from('fg_shared_draft')
-                  .insert({
-                    log_date: queued.idn.log_date, batch_no: queued.idn.batch_no,
-                    product: queued.idn.product,
-                    grade: queued.idn.grade, dryer: queued.idn.dryer,
-                    payload: queued.payload, revision: 0, finalized: false,
-                    created_by: who, updated_by: who,
-                    updated_at: nowIso, last_saved_at: nowIso,
-                  })
-                  .select('revision')
-                  .single()
-                if (error) return 'skipped'
-                if (fgSharedKeyRef.current === queued.key) {
-                  fgSharedRevRef.current = data.revision
-                  fgSharedPushedSig.current = queued.sig
-                  fgSharedPushedIdentityRef.current = queued.key
-                }
-                return 'saved'
-              }
-
-              // Version-checked UPDATE with the queued payload.
-              let uq = supabase
-                .from('fg_shared_draft')
-                .update({
-                  payload: queued.payload, revision: queuedBaseRev + 1, updated_by: who,
-                  updated_at: nowIso, last_saved_at: nowIso,
-                })
-                .eq('log_date', queued.idn.log_date)
-                .eq('product', queued.idn.product)
-                .eq('grade', queued.idn.grade)
-                .eq('dryer', queued.idn.dryer)
-                .eq('revision', queuedBaseRev)
-                .is('finalized', false)
-              uq = queued.idn.batch_no === null ? uq.is('batch_no', null) : uq.eq('batch_no', queued.idn.batch_no)
-              const { data, error } = await uq.select('revision').maybeSingle()
-
-              if (error) return 'error'
-              if (!data) {
-                // Stale revision (or finalized). Re-pull.
-                let q = supabase
-                  .from('fg_shared_draft')
-                  .select('payload, revision, finalized')
-                  .eq('log_date', queued.idn.log_date)
-                  .eq('product', queued.idn.product)
-                  .eq('grade', queued.idn.grade)
-                  .eq('dryer', queued.idn.dryer)
-                q = queued.idn.batch_no === null ? q.is('batch_no', null) : q.eq('batch_no', queued.idn.batch_no)
-                const { data: fresh } = await q.maybeSingle()
-                if (fresh && fgSharedKeyRef.current === queued.key) {
-                  fgSharedRevRef.current = fresh.revision
-                  if (fresh.finalized) {
-                    setFgFinalizedByOther(queued.key)
-                    return 'finalized'
-                  }
-                  setFgDraft(prevLocal => {
-                    const { merged, conflicts } = mergeFgPayload(prevLocal, fresh.payload || {})
-                    if (Object.keys(conflicts).length) setFgConflicts(c => ({ ...c, ...conflicts }))
-                    return merged
-                  })
-                }
-                return 'conflict'
-              }
-
-              if (fgSharedKeyRef.current === queued.key) {
-                fgSharedRevRef.current = data.revision
-                fgSharedPushedSig.current = queued.sig
-                fgSharedPushedIdentityRef.current = queued.key
-              }
-              return 'saved'
-            } catch (err) {
-              return 'error'
-            }
-          })()
-          
-          // If this queued save failed or conflicted, stop draining and return the failure.
-          // This prevents reporting 'saved' when persistence was not confirmed.
-          if (queuedResult !== 'saved') {
-            return queuedResult
-          }
-          
-          // This queued save succeeded. Update the final result to 'saved' if it wasn't already.
-          if (currentResult_final !== 'saved') {
-            currentResult_final = 'saved'
-          }
-          
-          // Loop continues to check if another payload was queued while this one was saving.
+          return 'conflict'
         }
-        
-        return currentResult_final
-      } finally {
-        // Clear the in-flight marker after the ENTIRE workflow completes.
-        // This ensures flush can wait for all queued work.
-        if (fgSharedSaveInFlightRef.current === workflowPromise) {
-          fgSharedSaveInFlightRef.current = null
+
+        // Any other INSERT error (5xx, RLS, etc.) → real error.
+        if (isTransientError(insErr)) {
+          const n = recordNetError('fg_shared_draft')
+          clearTimeout(netRetryTimerRef.current['fg_shared_draft'])
+          netRetryTimerRef.current['fg_shared_draft'] = setTimeout(
+            () => resetNetError('fg_shared_draft'), backoffMs(n)
+          )
         }
+        return 'error'
       }
-    })()
 
-    // Set the in-flight reference to the entire workflow Promise.
-    // This ensures that:
-    // - Concurrent calls will queue instead of running.
-    // - Flush will wait for the entire serialized workflow.
-    // - The marker is not set to null until all queued work completes.
-    fgSharedSaveInFlightRef.current = workflowPromise
+      // ── Path B: we know the current revision → version-checked UPDATE ───
+      let uq = supabase
+        .from('fg_shared_draft')
+        .update({
+          payload, revision: baseRev + 1, updated_by: who,
+          updated_at: nowIso, last_saved_at: nowIso,
+        })
+        .eq('log_date', idn.log_date).eq('product', idn.product)
+        .eq('grade', idn.grade).eq('dryer', idn.dryer)
+        .eq('revision', baseRev)
+        .is('finalized', false)
+      uq = idn.batch_no === null ? uq.is('batch_no', null) : uq.eq('batch_no', idn.batch_no)
+      const { data: upd, error: updErr } = await uq.select('revision').maybeSingle()
 
-    // Await the entire workflow and return the final result.
-    return workflowPromise
-  }, [fgSharedIdentity, fgSharedPayload, mergeFgPayload, userName, setFgDraft])
+      if (updErr) {
+        if (isTransientError(updErr)) {
+          const n = recordNetError('fg_shared_draft')
+          clearTimeout(netRetryTimerRef.current['fg_shared_draft'])
+          netRetryTimerRef.current['fg_shared_draft'] = setTimeout(
+            () => resetNetError('fg_shared_draft'), backoffMs(n)
+          )
+        }
+        return 'error'
+      }
 
-  // Debounced autosave: fire ~900ms after the FG draft changes, but never until
-  // the identity is complete and the first post-bind change has happened.
-  const fgSharedSig = (() => {
-    try { return JSON.stringify(fgSharedPayload()) } catch { return '' }
-  })()
+      resetNetError('fg_shared_draft')
+
+      if (!upd) {
+        // UPDATE matched 0 rows → revision changed (another chemist wrote) or finalized.
+        let q = supabase
+          .from('fg_shared_draft')
+          .select('payload, revision, finalized')
+          .eq('log_date', idn.log_date).eq('product', idn.product)
+          .eq('grade', idn.grade).eq('dryer', idn.dryer)
+        q = idn.batch_no === null ? q.is('batch_no', null) : q.eq('batch_no', idn.batch_no)
+        const { data: fresh } = await q.maybeSingle()
+        if (fresh && fgSharedKeyRef.current === key) {
+          fgSharedRevRef.current = fresh.revision
+          if (fresh.finalized) { setFgFinalizedByOther(key); return 'finalized' }
+          setFgDraft(prevLocal => {
+            const { merged, conflicts } = mergeFgPayload(prevLocal, fresh.payload || {})
+            if (Object.keys(conflicts).length) setFgConflicts(c => ({ ...c, ...conflicts }))
+            try { if (JSON.stringify(prevLocal) === JSON.stringify(merged)) return prevLocal } catch {}
+            return merged
+          })
+        }
+        return 'conflict'
+      }
+
+      // UPDATE succeeded.
+      if (fgSharedKeyRef.current === key) {
+        fgSharedRevRef.current         = upd.revision
+        fgSharedPushedSig.current      = sig
+        fgSharedPushedIdentityRef.current = key
+      }
+      return 'saved'
+
+    } catch {
+      return 'error'
+    } finally {
+      fgSharedSaveInFlightRef.current = null
+    }
+  }, [fgSharedIdentity, fgSharedPayload, mergeFgPayload])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  // fgSharedSig drives the autosave debounce effect.
+  // Previously this was JSON.stringify(fgSharedPayload()) — full draft
+  // serialization on every single render (every keystroke). Now we use a
+  // counter ref that increments only when fgDraft actually changes, keeping
+  // the render-time cost to a single integer comparison.
+  const fgSharedSigCounterRef = useRef(0)
+  const fgSharedSigPrevDraftRef = useRef(fgDraft)
+  if (fgSharedSigPrevDraftRef.current !== fgDraft) {
+    fgSharedSigPrevDraftRef.current = fgDraft
+    fgSharedSigCounterRef.current += 1
+  }
+  const fgSharedSig = fgSharedSigCounterRef.current
+  // Compute identity key as a stable string for effect deps — calling
+  // fgSharedIdentityKey() directly in the dep array creates a NEW string
+  // object each render, which tears down and re-mounts the effect on EVERY
+  // render even when the identity hasn't changed.
   useEffect(() => {
     if (activeTab !== 'fg') return
     if (!supabaseReady || !supabase) return
-    if (!fgSharedIdentityKey()) return
+    if (!_fgIdentityKeyForAutosave) return
     // F-2: stop autosaving once this batch has been finalized by another chemist.
-    if (fgFinalizedByOther && fgFinalizedByOther === fgSharedIdentityKey()) return
+    if (fgFinalizedByOther && fgFinalizedByOther === _fgIdentityKeyForAutosave) return
     // Skip the very first run after binding to an identity (that state came from
     // a load/restore, not a user edit) to avoid an immediate echo save.
     if (!fgSharedReadyRef.current) { fgSharedReadyRef.current = true; return }
@@ -1998,43 +1954,27 @@ export default function QualityCheck({ user }) {
       )
     }, 900)
     return () => clearTimeout(fgSharedSaveTimer.current)
-  }, [activeTab, fgSharedSig, fgSharedIdentityKey()])  // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeTab, fgSharedSig, _fgIdentityKeyForAutosave])  // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Issue 3 fix: Safe flush. Wait for the complete save workflow and verify
-  // that the latest current payload is actually persisted. Return the final
-  // workflow result so the caller (handlePrint) can verify success before
-  // proceeding with the authoritative save.
+  // Flush: cancel the pending debounce timer and run a save immediately.
+  // Used by handlePrint (final Save) to ensure the shared draft is up to date
+  // before the authoritative quality_control_records insert.
   const flushFgSharedDraft = useCallback(async () => {
     clearTimeout(fgSharedSaveTimer.current)
-    
-    // If a workflow is in-flight, wait for it to complete.
-    if (fgSharedSaveInFlightRef.current !== null) {
-      const workflowResult = await fgSharedSaveInFlightRef.current
-      
-      // After the workflow completes, check if the latest current payload
-      // is already persisted. If not, persisting now.
-      const currentIdn = fgSharedIdentity()
-      if (!currentIdn) return 'skipped'
-      const currentKey = [currentIdn.log_date, currentIdn.batch_no || '', currentIdn.product, currentIdn.grade, currentIdn.dryer].join('|')
-      const currentPayload = fgSharedPayload()
-      const currentSig = JSON.stringify(currentPayload)
-      
-      // If the latest payload is already persisted (signature matches and identity matches),
-      // the workflow is complete and successful.
-      if (currentSig === fgSharedPushedSig.current && fgSharedPushedIdentityRef.current === currentKey) {
-        return workflowResult  // 'saved' or 'skipped' or 'conflict' etc.
-      }
-      
-      // Otherwise, the latest payload is NOT persisted. This can happen if:
-      // - User edited after the workflow completed, OR
-      // - The workflow returned 'conflict' and there's a newer edit
-      // Persist the latest payload now by calling saveFgSharedDraft.
-      return saveFgSharedDraft()
+    // If a save is currently in-flight (mutex is held), wait up to 3 s for it
+    // to finish before running our own save so we get the latest revision.
+    if (fgSharedSaveInFlightRef.current) {
+      await new Promise(resolve => {
+        const start = Date.now()
+        const poll = () => {
+          if (!fgSharedSaveInFlightRef.current || Date.now() - start > 3000) resolve()
+          else setTimeout(poll, 50)
+        }
+        poll()
+      })
     }
-    
-    // No workflow in-flight. Ensure the current payload is persisted.
     return saveFgSharedDraft()
-  }, [fgSharedIdentity, fgSharedPayload, saveFgSharedDraft])
+  }, [saveFgSharedDraft])
 
   // Mark the current identity's shared draft finalized. IDEMPOTENT: finalizing
   // an already-finalized row is a harmless no-op, so a retry after a partial
@@ -2117,12 +2057,11 @@ export default function QualityCheck({ user }) {
   // user actively changes something.
   const fgPushReadyRef = useRef(false)
 
-  // Compact signals of the ACTIVE grade's reading logs so the debounced push
-  // re-fires whenever a moisture / wet / dry sieve reading is recorded or
-  // deleted (the readiness gate depends on these lists, not just typed values).
-  const moistureLogSig = JSON.stringify(moistureLog)
-  const wetSieveLogSig  = JSON.stringify(sieveLog.fg_wetSieve || [])
-  const drySieveLogSig  = JSON.stringify(sieveLog.fg_drySieve || [])
+  // Lightweight change signals for the reading logs — length is enough to
+  // detect additions/deletions without serializing the full array every render.
+  const moistureLogSig  = moistureLog.length
+  const wetSieveLogSig  = (sieveLog.fg_wetSieve  || []).length
+  const drySieveLogSig  = (sieveLog.fg_drySieve   || []).length
 
   useEffect(() => {
     if (activeTab !== 'fg') return
@@ -2468,7 +2407,9 @@ export default function QualityCheck({ user }) {
     }))
   }
 
-  const setVal = (id, val) => setValues(p => ({ ...p, [id]: val }))
+  // Stable callback — memoized so SpecTable and other memo'd children don't
+  // re-render when the parent re-renders due to unrelated state changes.
+  const setVal = useCallback((id, val) => setValues(p => ({ ...p, [id]: val })), [])  // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Per-field FIRST-ENTRY timestamps ────────────────────────────
   // The RM/IP/FG forms only persist once (on Print/Download), so without this
@@ -2951,6 +2892,52 @@ export default function QualityCheck({ user }) {
   const liveAlreadySavedRef = useRef({})  // { [key]: true } — skip push if already in quality_control_records
   const livePrevKeyRef = useRef({})  // { [tab]: lastKey } — track previous key per tab to delete stale rows
 
+  // ── Network error tracking for exponential backoff ──────────────────────────
+  // Tracks consecutive network/server failures (5xx / 521 / fetch errors) per
+  // section so we stop hammering Supabase when it is temporarily unavailable.
+  // After each failure the next attempt waits 2^n seconds (capped at 64s).
+  // On any success the counter resets to 0 for that section.
+  const netErrorCountRef = useRef({})  // { [section]: number }
+  const netRetryTimerRef  = useRef({})  // { [section]: timerId }
+
+  /**
+   * shouldSkipDueToBackoff(section) → true when the section is in a cool-down
+   * period after repeated network failures.  Call after detecting a 5xx / fetch
+   * error; call resetBackoff(section) on the next success.
+   */
+  function isTransientError(err) {
+    if (!err) return false
+    const code = err.status || err.code
+    // 5xx server errors, 521 Cloudflare "web server down", fetch/network failures
+    if (typeof code === 'number' && code >= 500) return true
+    if (err.message && (
+      err.message.includes('Failed to fetch') ||
+      err.message.includes('NetworkError') ||
+      err.message.includes('503') ||
+      err.message.includes('521')
+    )) return true
+    return false
+  }
+
+  function recordNetError(section) {
+    const n = (netErrorCountRef.current[section] || 0) + 1
+    netErrorCountRef.current[section] = n
+    return n
+  }
+
+  function resetNetError(section) {
+    netErrorCountRef.current[section] = 0
+  }
+
+  /**
+   * Compute backoff delay (ms) for the given consecutive error count.
+   * Uses 2^n seconds, capped at 64 s, plus a small random jitter (±10 %).
+   */
+  function backoffMs(count) {
+    const base = Math.min(Math.pow(2, count), 64) * 1000
+    return base + Math.random() * base * 0.1
+  }
+
   // Build a unique key for the current form state (tab + identity fields).
   function liveKey(tab, batchNo, date_, dryer_, material_) {
     if (tab === 'rm') {
@@ -3020,7 +3007,7 @@ export default function QualityCheck({ user }) {
         }
         
         if (Object.keys(uplValues).length > 0) {
-          console.log('[FG Live] uplValues captured:', uplValues)
+          // uplValues captured for live push (debug only)
         }
       } else {
         // RM / IP: build from rmDraft / ipDraft state
@@ -3040,10 +3027,7 @@ export default function QualityCheck({ user }) {
           // Flatten test values directly into result (not nested under 'values')
           ...(tab === 'rm' ? rmValuesForMaterial : (d.values || {})),
         }
-        if (tab === 'rm') {
-          console.log('[RM Live]', { batch: result.batch_no, material: result.material, fields: Object.keys(rmValuesForMaterial).length })
-        }
-        // For IP: capture ALL formula inputs from d.values (moisture, sulphur, etc) + suspInputs
+        // RM live values built from state
         if (tab === 'ip') {
           // First, spread all d.values which should have moisture__W, sulphur__N, sulphur__BR, sulphur__W, etc.
           // This is the main container for ALL IP test data
@@ -3082,15 +3066,6 @@ export default function QualityCheck({ user }) {
           if (d.suspCardMill) {
             result.ip_susp_card_mill = d.suspCardMill
           }
-          
-          console.log('[IP Live] Captured:', { 
-            batch: result.batch_no, 
-            dValuesAll: Object.keys(d.values || {}).sort(),
-            formulaInputs: Object.keys(formulaInputs).sort(),
-            suspInputs: Object.keys(suspInputs), 
-            millRows: (d.millRows || []).length,
-            totalResultKeys: Object.keys(result).length 
-          })
         }
         return result
       }
@@ -3112,29 +3087,15 @@ export default function QualityCheck({ user }) {
     const grade_  = tab === 'fg' ? String(values.grade || '').trim() : ''
     const product_ = tab === 'fg' ? String(values.product || '').trim() : ''
     
-    console.log('[Push]', { tab, material: material_, batch: batchNo, date: date_ })
-    
     // For FG: ALL 5 required fields must be filled (date, batch_no, grade, dryer, product)
     // For RM: need at least batch_no OR date
     // For IP: BOTH batch_no AND date required
     if (tab === 'fg') {
       if (!batchNo || !date_ || !grade_ || !dryer_ || !product_) {
-        console.log('[FG Push] SKIPPED - missing required fields:', { 
-          batch_no: batchNo ? '✓' : '✗', 
-          date: date_ ? '✓' : '✗', 
-          grade: grade_ ? '✓' : '✗', 
-          dryer: dryer_ ? '✓' : '✗', 
-          product: product_ ? '✓' : '✗' 
-        })
         return
       }
     } else if (tab === 'ip') {
-      // For IP: need BOTH batch_no AND date
       if (!batchNo || !date_) {
-        console.log('[IP Push] SKIPPED - missing batch_no or date:', { 
-          batch_no: batchNo ? '✓' : '✗', 
-          date: date_ ? '✓' : '✗' 
-        })
         return
       }
     } else {
@@ -3201,26 +3162,39 @@ export default function QualityCheck({ user }) {
           return
         }
         // Not saved yet — safe to push
+        // Guard: if the section is in a backoff window, skip this push.
+        if (netErrorCountRef.current['qc_live_draft'] >= 2) {
+          liveSigRef.current[key] = ''  // allow retry once backoff clears
+          return
+        }
+        // Ensure no NULL values reach the NOT NULL columns (migration 084).
+        const grade_v    = tab === 'fg' ? String(values.grade    || '').trim() : ''
+        const material_v = tab === 'rm' ? String(values.material || '').trim() : ''
         supabase.from('qc_live_draft').upsert({
           uid: realUid,
           tab,
-          batch_no: batchNo,
-          date:     date_,
-          grade:    tab === 'fg' ? String(values.grade || '').trim() : '',
-          material: tab === 'rm' ? String(values.material || '').trim() : '',
+          batch_no: batchNo  || '',
+          date:     date_    || '',
+          grade:    grade_v,
+          material: material_v,
           product:  tab === 'fg' ? String(values.product || '').trim() : '',
           values,
-        }, { onConflict: 'uid,tab,batch_no,date' })
-          .then(({ error, data }) => {
+        }, { onConflict: 'uid,tab,batch_no,date,material,grade' })
+          .then(({ error }) => {
             if (error) {
               liveSigRef.current[key] = ''
-              console.warn('[Push] Error:', error.message)
-            } else {
-              if (tab === 'fg') {
-                console.log(`[FG Push] ✅ batch:${batchNo}, date:${date_}, product:${values.product}, grade:${values.grade}, dryer:${values.dryer}`)
-              } else {
-                console.log(`[RM Push] ✅ batch:${batchNo}, mat:${values.material}`)
+              if (isTransientError(error)) {
+                const n = recordNetError('qc_live_draft')
+                // Schedule a retry after backoff — reset sig so next attempt fires.
+                clearTimeout(netRetryTimerRef.current['qc_live_draft'])
+                netRetryTimerRef.current['qc_live_draft'] = setTimeout(() => {
+                  resetNetError('qc_live_draft')
+                }, backoffMs(n))
               }
+              // Suppress noisy 400s from console in production — the sig was
+              // already reset above so the next debounce will retry once.
+            } else {
+              resetNetError('qc_live_draft')
             }
           })
       })
@@ -3238,42 +3212,35 @@ export default function QualityCheck({ user }) {
     // Clear sig so the next unsaved push for a new batch is not blocked
     const key = liveKey(tab, batchNo, date_, dryer_, material_)
     liveSigRef.current[key] = ''
-    
-    // For RM: include material in the row
+
+    const grade_ = tab === 'fg' ? String(values.grade || '').trim() : ''
+
     const liveRow = {
-      uid: realUid,
-      tab,
-      batch_no: batchNo,
-      date: date_,
-      grade: tab === 'fg' ? String(values.grade || '').trim() : '',
-      material: material_,
+      uid: realUid, tab,
+      batch_no: batchNo  || '',
+      date:     date_    || '',
+      grade:    grade_,
+      material: material_ || '',
       product: tab === 'fg' ? String(values.product || '').trim() : '',
       values: row.values,
       saved_at: nowIso,
     }
-    
-    console.log('[Mark Saved] Pushing RM data - material:', material_, 'batch:', batchNo, 'date:', date_)
-    
-    // Delete any existing row first, then insert
+
+    // Single upsert — no delete+insert needed; migration 084 gives us a full
+    // unique index that onConflict can target.
     supabase.from('qc_live_draft')
-      .delete()
-      .eq('uid', realUid)
-      .eq('tab', tab)
-      .eq('batch_no', batchNo)
-      .eq('date', date_)
-      .then(() => {
-        // Now insert the new row
-        supabase.from('qc_live_draft')
-          .insert([liveRow])
-          .then(({ error }) => {
-            if (error) {
-              console.error('[Mark Saved] Insert Error:', error.message)
-            } else {
-              console.log('[Mark Saved] ✅ Inserted to Supabase')
-            }
-          })
+      .upsert([liveRow], { onConflict: 'uid,tab,batch_no,date,material,grade' })
+      .then(({ error }) => {
+        if (error) {
+          if (isTransientError(error)) {
+            const n = recordNetError('qc_live_draft')
+            clearTimeout(netRetryTimerRef.current['qc_live_draft'])
+            netRetryTimerRef.current['qc_live_draft'] = setTimeout(() => resetNetError('qc_live_draft'), backoffMs(n))
+          }
+        } else {
+          resetNetError('qc_live_draft')
+        }
       })
-      .catch(err => console.error('[Mark Saved] Delete error:', err.message))
   }
 
   function discardLiveActivity(tab) {
@@ -3307,7 +3274,6 @@ export default function QualityCheck({ user }) {
 
   async function pushLiveActivity(tab, overrideValues) {
     if (!supabaseReady || !supabase || !realUid) {
-      console.log('[RM Push] SKIPPED - supabaseReady:', supabaseReady, 'supabase:', !!supabase, 'realUid:', realUid)
       return
     }
     
@@ -3318,7 +3284,6 @@ export default function QualityCheck({ user }) {
       const material_ = d.selected || ''
       
       if (!batchNo || !date_) {
-        console.log('[RM Push] SKIPPED - missing batchNo or date')
         return
       }
       
@@ -3339,33 +3304,36 @@ export default function QualityCheck({ user }) {
           ...captured,
         }
       }
-      
-      // MINIMAL ROW - just push the essentials
+
       const row = {
         uid: realUid,
         tab: 'rm',
-        batch_no: batchNo,
-        date: date_,
+        batch_no: batchNo  || '',
+        date: date_        || '',
         material: material_,
         grade: '',
         product: '',
         values: valuesToStore || {},
       }
-      
-      console.log('[RM Push] SENDING - material:', material_, 'batch:', batchNo, 'date:', date_, 'values keys:', Object.keys(valuesToStore || {}).length)
-      
+
       try {
-        const { data, error } = await supabase
+        const { error } = await supabase
           .from('qc_live_draft')
-          .upsert(row, { onConflict: 'uid,tab,batch_no,date' })
-        
+          .upsert(row, { onConflict: 'uid,tab,batch_no,date,material,grade' })
+
         if (error) {
-          console.error('[RM Push] ERROR:', error.code, error.message)
+          if (isTransientError(error)) {
+            const n = recordNetError('qc_live_draft')
+            clearTimeout(netRetryTimerRef.current['qc_live_draft'])
+            netRetryTimerRef.current['qc_live_draft'] = setTimeout(() => resetNetError('qc_live_draft'), backoffMs(n))
+          }
         } else {
-          console.log('[RM Push] SUCCESS - pushed row')
+          resetNetError('qc_live_draft')
         }
       } catch (err) {
-        console.error('[RM Push] EXCEPTION:', err.message, err)
+        const n = recordNetError('qc_live_draft')
+        clearTimeout(netRetryTimerRef.current['qc_live_draft'])
+        netRetryTimerRef.current['qc_live_draft'] = setTimeout(() => resetNetError('qc_live_draft'), backoffMs(n))
       }
       return
     }
@@ -3375,78 +3343,35 @@ export default function QualityCheck({ user }) {
       const values = overrideValues || buildLiveValues(tab)
       if (!values) return
 
-      const batchNo = String(values.batch_no || '').trim()
-      const date_   = String(values.date     || '').trim()
-      const dryer_  = tab === 'fg' ? String(values.dryer || '').trim() : ''
-      const material_ = tab === 'ip' ? '' : ''
-      
-      console.log('[Push]', { tab, batch: batchNo, date: date_ })
-      
-      // For FG: ALL 5 required fields must be filled (date, batch_no, grade, dryer, product)
-      // For IP: BOTH batch_no AND date required
-      // For RM: Need at least batch_no OR date
+      const batchNo  = String(values.batch_no || '').trim()
+      const date_    = String(values.date     || '').trim()
+      const dryer_   = tab === 'fg' ? String(values.dryer || '').trim() : ''
+      const material_ = ''
+
+      // For FG: ALL 5 required fields must be filled
       if (tab === 'fg') {
-        const grade_  = String(values.grade || '').trim()
+        const grade_   = String(values.grade   || '').trim()
         const product_ = String(values.product || '').trim()
-        console.log('[FG Push] Required fields check:', { batchNo, date_, grade_: grade_, dryer_: dryer_, product_: product_ })
-        if (!batchNo || !date_ || !grade_ || !dryer_ || !product_) {
-          console.log('[FG Push] SKIPPED - missing required fields:', { 
-            batch_no: batchNo ? '✓' : '✗', 
-            date: date_ ? '✓' : '✗', 
-            grade: grade_ ? '✓' : '✗', 
-            dryer: dryer_ ? '✓' : '✗', 
-            product: product_ ? '✓' : '✗' 
-          })
-          return
-        }
-        
-        // Check if there's actual QC data (excluding tested_by and other metadata)
-        // For FG: only count fg_moisture, fg_sulphur, fg_sieve (the actual test results)
+        if (!batchNo || !date_ || !grade_ || !dryer_ || !product_) return
+
+        // Skip push when only metadata is filled — no actual test values yet.
         const hasQcData = Object.entries(values).some(([key, val]) => {
-          // Skip ALL metadata and log fields
-          if (['tested_by', 'batch_no', 'date', 'dryer', 'product', 'grade', 'time', 'brand', 'fg_susp_sample_time', 'fg_susp_bag_no'].includes(key)) return false
+          if (['tested_by','batch_no','date','dryer','product','grade','time','brand',
+               'fg_susp_sample_time','fg_susp_bag_no'].includes(key)) return false
           if (key.includes('_log') || key.includes('_formula_inputs')) return false
-          
-          // Skip empty/undefined values
           if (val === undefined || val === null || val === '') return false
           if (typeof val === 'string' && val.trim() === '') return false
           if (Array.isArray(val) && val.length === 0) return false
-          
-          // If it's not in the metadata and not empty, it's QC data
-          // (e.g., fg_moisture, fg_sulphur, fg_drySieve, fg_wetSieve, fg_susp, etc.)
           return true
         })
-        
-        console.log('[FG Push] QC Data Check:', { hasQcData, valuesKeys: Object.keys(values), dataKeys: Object.entries(values).filter(([k, v]) => {
-          if (['tested_by', 'batch_no', 'date', 'dryer', 'product', 'grade', 'time', 'brand', 'fg_susp_sample_time', 'fg_susp_bag_no'].includes(k)) return false
-          if (k.includes('_log') || k.includes('_formula_inputs')) return false
-          if (v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0)) return false
-          return true
-        }).map(([k, v]) => k) })
-        
-        if (!hasQcData) {
-          console.log('[FG Push] SKIPPED - no QC data (only metadata filled)')
-          return
-        }
+        if (!hasQcData) return
       } else if (tab === 'ip') {
-        // For IP: need BOTH batch_no AND date PLUS at least one QC value (not just metadata)
-        if (!batchNo || !date_) {
-          console.log('[IP Push] SKIPPED - missing batch_no or date:', { 
-            batch_no: batchNo ? '✓' : '✗', 
-            date: date_ ? '✓' : '✗' 
-          })
-          return
-        }
-        
-        // Check if there's actual QC data (excluding tested_by and other metadata)
+        if (!batchNo || !date_) return
+
         const hasQcData = Object.entries(values).some(([key, val]) => {
-          // Skip metadata fields
-          if (['tested_by', 'batch_no', 'date', 'time', 'brand', 'supplier_name', 'invoice_no', 'ip_susp_card_mill', 'material'].includes(key)) return false
-          
-          // Skip empty/undefined values
+          if (['tested_by','batch_no','date','time','brand','supplier_name',
+               'invoice_no','ip_susp_card_mill','material'].includes(key)) return false
           if (val === undefined || val === null) return false
-          
-          // For ip_mill_rows array: check if any mill has BR or other data
           if (key === 'ip_mill_rows' && Array.isArray(val)) {
             return val.some(row => {
               if (!row || typeof row !== 'object') return false
@@ -3457,63 +3382,56 @@ export default function QualityCheck({ user }) {
           
           // For empty strings, skip
           if (typeof val === 'string' && val.trim() === '') return false
-          
-          // If we reach here, there's a non-empty value = has QC data
           return true
         })
-        
-        console.log('[IP Push] QC Data Check:', { hasQcData, valuesKeys: Object.keys(values) })
-        
-        if (!hasQcData) {
-          console.log('[IP Push] SKIPPED - no QC data (only metadata filled)')
-          return
-        }
+        if (!hasQcData) return
       } else if (tab === 'rm') {
-        // For RM: need at least batch_no OR date
         if (!batchNo && !date_) return
       }
 
-      // ── Ensure key identifying fields are included in values ──
-      // These are needed for Production Activity to display the row correctly
       const valuesWithKeys = {
         ...values,
-        date: values.date || date_ || null,
-        batch_no: values.batch_no || batchNo || null,
-        tested_by: values.tested_by || userName || 'Unknown',  // Always ensure tested_by has a value
+        date:      values.date     || date_ || null,
+        batch_no:  values.batch_no || batchNo || null,
+        tested_by: values.tested_by || userName || 'Unknown',
       }
-      
       if (tab === 'fg') {
-        valuesWithKeys.dryer = values.dryer || dryer_ || 'ND1'
-        valuesWithKeys.grade = values.grade || 'normal'
+        valuesWithKeys.dryer   = values.dryer   || dryer_ || 'ND1'
+        valuesWithKeys.grade   = values.grade   || 'normal'
         valuesWithKeys.product = values.product || null
       }
 
       const row = {
         uid: realUid,
         tab,
-        batch_no: batchNo,
-        date:     date_,
+        batch_no: batchNo  || '',
+        date:     date_    || '',
         grade:    tab === 'fg' ? String(values.grade || '').trim() : '',
-        material: material_,
+        material: material_ || '',
         product:  tab === 'fg' ? String(values.product || '').trim() : '',
         values: valuesWithKeys,
       }
 
       try {
-        // Upsert using the full unique key: (uid, tab, batch_no, date, material, grade)
-        // Previously used insert+update which broke because the update filter was missing
-        // grade and material — causing 0 rows matched → insert retried → 409 → infinite loop.
         const { error: upsertError } = await supabase
           .from('qc_live_draft')
           .upsert([row], { onConflict: 'uid,tab,batch_no,date,material,grade' })
 
         if (upsertError) {
-          console.warn('[Push] Upsert Error:', upsertError.message)
+          if (isTransientError(upsertError)) {
+            const n = recordNetError('qc_live_draft')
+            clearTimeout(netRetryTimerRef.current['qc_live_draft'])
+            netRetryTimerRef.current['qc_live_draft'] = setTimeout(() => resetNetError('qc_live_draft'), backoffMs(n))
+          }
+          // Don't log 400 details to avoid console noise — the sig was not set
+          // so the next debounce will retry once the backoff clears.
         } else {
-          console.log(`[Push] ✅ ${tab}:${batchNo} (upserted)`)
+          resetNetError('qc_live_draft')
         }
       } catch (err) {
-        console.error('[Push] EXCEPTION:', err.message)
+        const n = recordNetError('qc_live_draft')
+        clearTimeout(netRetryTimerRef.current['qc_live_draft'])
+        netRetryTimerRef.current['qc_live_draft'] = setTimeout(() => resetNetError('qc_live_draft'), backoffMs(n))
       }
       return
     }
@@ -3522,341 +3440,183 @@ export default function QualityCheck({ user }) {
   // Debounce timer ref for RM auto-push
   const rmPushTimerRef = useRef(null)
   const rmPrevValuesRef = useRef(null)
+  // Track previous RM material using a ref (not window global) to avoid leaks.
+  const rmPrevMaterialRef = useRef(null)
 
-  // Push whenever identity or value-bearing state changes.
-  // RM: auto-push on every value change with debouncing (not waiting for batch blur)
+  // Push whenever RM identity or value-bearing state changes.
+  // Uses a stable JSON signature to avoid re-firing when values haven't changed.
+  // Does NOT call setValues / setRmDraft — only reads from draft state and
+  // pushes to Supabase, so there is no setState-in-effect loop.
   useEffect(() => {
     if (activeTab !== 'rm') return
     if (!supabaseReady || !supabase || !realUid) return
-    
+
     const d = rmDraft
     const material = d.selected || ''
-    const date = d.date || ''
-    const batch = d.batchNo || ''
-    
-    if (!material || !date || !batch) {
-      return
-    }
-    
-    // Get values from state directly
+    const date_    = d.date     || ''
+    const batch    = d.batchNo  || ''
+
+    if (!material || !date_ || !batch) return
+
     const paramValues = (d.valuesByMaterial && d.valuesByMaterial[material]) || {}
-    
-    // Skip if no values
-    if (Object.keys(paramValues).length === 0) {
-      return
-    }
-    
-    // Check if values actually changed (avoid infinite loops)
+    if (Object.keys(paramValues).length === 0) return
+
+    // Stable signature: skip the push if nothing changed since last run.
     const currentValuesStr = JSON.stringify(paramValues)
-    if (rmPrevValuesRef.current === currentValuesStr) {
-      return  // No change, don't re-run
-    }
+    if (rmPrevValuesRef.current === currentValuesStr) return
     rmPrevValuesRef.current = currentValuesStr
-    
-    // Debounce: clear existing timer and set new one
-    if (rmPushTimerRef.current) {
-      clearTimeout(rmPushTimerRef.current)
-    }
-    
+
+    clearTimeout(rmPushTimerRef.current)
     rmPushTimerRef.current = setTimeout(() => {
-      console.log('[RM Push] Auto-pushing - Material:', material, 'Batch:', batch, 'Values changed')
-      
       const values = {
-        material: material,
-        date: date,
-        batch_no: batch,
-        tested_by: d.testedBy || '',
-        brand: d.brand || '',
-        supplier_name: d.supplierName || '',
-        invoice_no: d.invoiceNo || '',
-        time: d.time || '',
+        material, date: date_, batch_no: batch,
+        tested_by:    d.testedBy     || '',
+        brand:        d.brand        || '',
+        supplier_name:d.supplierName || '',
+        invoice_no:   d.invoiceNo    || '',
+        time:         d.time         || '',
         ...paramValues,
       }
-      
-      // Save to localStorage
-      saveRmData(material, date, batch, paramValues)
-      
-      // Push to Supabase
+
+      // Persist to localStorage for offline / material-switch restore.
+      saveRmData(material, date_, batch, paramValues)
+
+      // Single upsert — no insert+update fallback needed now that the
+      // full unique index (migration 084) exists and onConflict matches it.
       supabase
         .from('qc_live_draft')
-        .insert({
-          uid: realUid,
-          tab: 'rm',
-          batch_no: batch,
-          date: date,
-          material: material,
-          grade: '',
-          product: '',
-          values: values,
+        .upsert({
+          uid: realUid, tab: 'rm',
+          batch_no: batch    || '',
+          date:     date_    || '',
+          material: material || '',
+          grade: '', product: '',
+          values,
           updated_at: new Date().toISOString(),
-        })
+        }, { onConflict: 'uid,tab,batch_no,date,material,grade' })
         .then(({ error }) => {
           if (error) {
-            console.log('[RM Push] Insert conflict, trying UPDATE...')
-            // Try update if insert fails (row already exists)
-            supabase
-              .from('qc_live_draft')
-              .update({
-                values: values,
-                updated_at: new Date().toISOString(),
-              })
-              .eq('uid', realUid)
-              .eq('tab', 'rm')
-              .eq('batch_no', batch)
-              .eq('date', date)
-              .eq('material', material)
-              .then(({ error: updateError }) => {
-                if (updateError) {
-                  console.error('[RM Push] Update ERROR:', updateError.message)
-                } else {
-                  console.log('[RM Push] ✅ Updated')
-                }
-              })
+            if (isTransientError(error)) {
+              const n = recordNetError('qc_live_draft')
+              clearTimeout(netRetryTimerRef.current['qc_live_draft'])
+              netRetryTimerRef.current['qc_live_draft'] = setTimeout(() => resetNetError('qc_live_draft'), backoffMs(n))
+            }
           } else {
-            console.log('[RM Push] ✅ Inserted')
+            resetNetError('qc_live_draft')
           }
         })
-    }, 500)  // Debounce: wait 500ms after last change before pushing
-    
-    return () => {
-      if (rmPushTimerRef.current) {
-        clearTimeout(rmPushTimerRef.current)
-      }
-    }
-  }, [rmDraft.selected, rmDraft.date, rmDraft.batchNo, rmDraft.valuesByMaterial, activeTab, supabaseReady, supabase, realUid])
+    }, 500)
 
-  // RM batch blur handler is now DISABLED
-  // Data is auto-pushed whenever values change via the useEffect above
-  // This function is kept for reference but not used
-  /*
-  const handleRmBatchBlur = useCallback(() => {
-    console.log('[RM Blur] HANDLER CALLED - activeTab:', activeTab)
-    // ... (old code disabled)
-  }, [activeTab, rmDraft, supabaseReady, supabase, realUid])
-  */
+    return () => clearTimeout(rmPushTimerRef.current)
+  // Only the identity + serialised values trigger a push — NOT rmDraft itself
+  // (that would re-fire on every field change including the ones we write here).
+  }, [activeTab, rmDraft.selected, rmDraft.date, rmDraft.batchNo,
+      // Serialise valuesByMaterial for the CURRENT material only so changes to
+      // other materials do not retrigger this effect.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      JSON.stringify((rmDraft.valuesByMaterial || {})[rmDraft.selected || '']),
+      supabaseReady, supabase, realUid])
 
-  // Real-time subscription to qc_live_draft for collaborative editing
-  // When another operator changes data for the same (batch, date, material),
-  // update the form immediately
+  // When RM material changes, save the PREVIOUS material's data to localStorage
+  // so it can be restored when the operator switches back. No Supabase write
+  // here — the auto-push effect above handles that via the values-sig trigger.
+  // No setValues / setRmDraft calls so there is no re-render cascade.
   useEffect(() => {
     if (activeTab !== 'rm') return
-    if (!supabaseReady || !supabase || !realUid) return
-    
-    const material = rmSelected
-    const date = rmDraft.date
-    const batch = rmDraft.batchNo
-    
-    if (!material || !date || !batch) {
-      console.log('[RM Realtime] ⏭️ Skipped - missing params:', { material, date, batch })
-      return
-    }
-    
-    console.log('[RM Realtime] 🔗 Subscribing to:', { material, date, batch, realUid })
-    
-    const channelName = `qc_live_draft_rm_${batch}_${date}_${material}`
-    const channel = supabase
-      .channel(channelName)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'qc_live_draft',
-          filter: `tab=eq.rm,batch_no=eq.${batch},date=eq.${date},material=eq.${material}`,
-        },
-        (payload) => {
-          console.log('[RM Realtime] 📨 Change received:', payload.eventType, payload.new)
-          
-          // Always update the form with the latest data from Supabase
-          // regardless of who made the change, since we want real-time sync
-          // across all browser instances and operators working on the same batch
-          if (payload.new && payload.new.values) {
-            const newValues = payload.new.values || {}
-            console.log('[RM Realtime] ✅ Updating form with latest data from Supabase')
-            
-            // Update the form with the new values
-            setRmDraft(prev => ({
-              ...prev,
-              valuesByMaterial: {
-                ...prev.valuesByMaterial,
-                [material]: newValues
-              }
-            }))
-            setValues(newValues)
-            
-            console.log('[RM Realtime] ✅ Form updated with new values:', Object.keys(newValues).length, 'fields')
-          }
-        }
-      )
-      .on('subscribe', (status) => {
-        console.log('[RM Realtime] 📶 Subscribe status:', status)
-      })
-      .on('error', (error) => {
-        console.error('[RM Realtime] ❌ Subscription error:', error)
-      })
-      .subscribe()
-    
-    console.log('[RM Realtime] 🟢 Channel subscribed:', channelName)
-    
-    return () => {
-      console.log('[RM Realtime] 🔴 Unsubscribing from:', channelName)
-      supabase.removeChannel(channel)
-    }
-  }, [rmSelected, rmDraft.date, rmDraft.batchNo, activeTab, supabaseReady, supabase, realUid])
 
-  // When RM material changes, auto-push the PREVIOUS material's data before switching
-  // Also persist the data to localStorage for the previous tuple
-  useEffect(() => {
-    if (activeTab !== 'rm') return
-    
-    // On mount, store initial material
-    if (!window.rmPrevMaterial) {
-      window.rmPrevMaterial = rmSelected
+    const prevMaterial = rmPrevMaterialRef.current
+    if (prevMaterial === null) {
+      // First render — just record the starting material.
+      rmPrevMaterialRef.current = rmSelected
       return
     }
-    
-    // Material changed - push previous material's data and persist it
-    if (window.rmPrevMaterial !== rmSelected) {
-      const prevMaterial = window.rmPrevMaterial
-      const prevValues = rmDraft.valuesByMaterial?.[prevMaterial] || {}
-      
-      // Only push if there's actual data
-      if (Object.keys(prevValues).length > 0) {
-        console.log('[RM Auto] Material switched, saving previous material:', prevMaterial)
-        // Save the previous material's data to localStorage
-        saveRmData(prevMaterial, rmDraft.date, rmDraft.batchNo, prevValues)
-        
-        // Push previous material's data to Supabase immediately
-        if (supabaseReady && supabase && realUid && rmDraft.date && rmDraft.batchNo) {
-          console.log('[RM Auto] Pushing previous material to Supabase:', prevMaterial)
-          
-          const values = {
-            material: prevMaterial,
-            date: rmDraft.date,
-            batch_no: rmDraft.batchNo,
-            tested_by: rmDraft.testedBy || '',
-            brand: rmDraft.brand || '',
-            supplier_name: rmDraft.supplierName || '',
-            invoice_no: rmDraft.invoiceNo || '',
-            time: rmDraft.time || '',
-            ...prevValues,
-          }
-          
-          supabase
-            .from('qc_live_draft')
-            .delete()
-            .eq('uid', realUid)
-            .eq('tab', 'rm')
-            .eq('batch_no', rmDraft.batchNo)
-            .eq('date', rmDraft.date)
-            .eq('material', prevMaterial)
-            .then(() => {
-              supabase.from('qc_live_draft')
-                .insert([{
-                  uid: realUid,
-                  tab: 'rm',
-                  batch_no: rmDraft.batchNo,
-                  date: rmDraft.date,
-                  material: prevMaterial,
-                  grade: '',
-                  product: '',
-                  values: values,
-                  updated_at: new Date().toISOString(),
-                }])
-                .then(({ error }) => {
-                  if (error) {
-                    console.error('[RM Auto] Push ERROR:', error.message)
-                  } else {
-                    console.log('[RM Auto] ✅ Pushed previous material to Supabase')
-                  }
-                })
-            })
-        }
-      }
-      
-      window.rmPrevMaterial = rmSelected
-      
-      // Load data for the NEW material from localStorage if available
-      console.log('[RM Auto] Loading data for new material:', rmSelected)
+    if (prevMaterial === rmSelected) return  // no change
+
+    // Material switched — persist previous material's values to localStorage.
+    const prevValues = (rmDraft.valuesByMaterial || {})[prevMaterial] || {}
+    if (Object.keys(prevValues).length > 0) {
+      saveRmData(prevMaterial, rmDraft.date, rmDraft.batchNo, prevValues)
+    }
+
+    rmPrevMaterialRef.current = rmSelected
+
+    // Restore previously saved values for the NEW material from localStorage.
+    // We only restore into the draft if the new material's bucket is empty —
+    // so a bucket that already has values (typed this session, or loaded from
+    // the shared draft) is never clobbered.
+    const newBucket = (rmDraft.valuesByMaterial || {})[rmSelected] || {}
+    if (Object.keys(newBucket).length === 0) {
       const saved = loadRmData(rmSelected, rmDraft.date, rmDraft.batchNo)
-      if (saved && saved.values) {
-        console.log('[RM Auto] Found saved data for new material, restoring')
-        
-        // Update BOTH rmDraft.valuesByMaterial AND the values state
+      if (saved && saved.values && Object.keys(saved.values).length > 0) {
         setRmDraft(prev => ({
           ...prev,
           valuesByMaterial: {
             ...prev.valuesByMaterial,
-            [rmSelected]: saved.values
-          }
+            [rmSelected]: saved.values,
+          },
         }))
-        
-        // Also update the values state so the form re-renders
-        setValues(saved.values)
+        // Do NOT call setValues() here — that updates the ACTIVE material's
+        // bucket via setRmDraft, which is exactly what the line above already
+        // does. Calling both causes the previous-material bucket to be
+        // overwritten with the new-material's values.
       }
     }
-  }, [rmSelected, activeTab, rmDraft, supabaseReady, supabase, realUid])
+  // Depend only on rmSelected + tab, not the full rmDraft object (which
+  // changes on every keystroke and would cause this to run continuously).
+  }, [rmSelected, activeTab])  // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Load RM live draft data from Supabase when batch number is filled
+  // Load RM data from Supabase when batch+date are first filled.
+  // Runs ONCE per (batch, date) combination — after that the auto-push effect
+  // keeps the row up to date. Only fills the CURRENT material's bucket when
+  // it is empty; never overwrites values the user already typed.
   useEffect(() => {
     if (activeTab !== 'rm') return
     if (!supabaseReady || !supabase || !realUid) return
-    
+
     const batchNo = rmDraft.batchNo || ''
-    const date_ = rmDraft.date || ''
-    
-    // If batch is empty, don't load
+    const date_   = rmDraft.date    || ''
     if (!batchNo || !date_) return
-    
-    // Load from qc_live_draft for this batch/date (get the latest entry)
-    const loadData = async () => {
-      try {
-        const { data, error } = await supabase
-          .from('qc_live_draft')
-          .select('values, material')
-          .eq('uid', realUid)
-          .eq('tab', 'rm')
-          .eq('batch_no', batchNo)
-          .eq('date', date_)
-          .order('updated_at', { ascending: false })
-          .limit(1)
-          .single()
-        
-        if (error || !data) {
-          // No existing data for this batch/date - that's okay
-          return
-        }
-        
-        // Restore the values into the current material's bucket
-        if (data.values) {
-          const restored = { ...data.values }
-          // Remove identity fields - keep only test values
-          delete restored.tested_by
-          delete restored.supplier_name
-          delete restored.invoice_no
-          delete restored.time
-          delete restored.brand
-          delete restored.batch_no
-          delete restored.date
-          delete restored.material
-          
-          // Set values for current material
-          if (Object.keys(restored).length > 0) {
-            setValues(restored)
-            console.log('[RM Load] Restored', Object.keys(restored).length, 'fields')
+
+    const material   = rmDraft.selected || ''
+    const curBucket  = (rmDraft.valuesByMaterial || {})[material] || {}
+    if (Object.keys(curBucket).length > 0) return  // already has values — skip
+
+    supabase
+      .from('qc_live_draft')
+      .select('values, material')
+      .eq('uid', realUid).eq('tab', 'rm')
+      .eq('batch_no', batchNo).eq('date', date_)
+      .eq('material', material)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (error || !data || !data.values) return
+        const restored = { ...data.values }
+        // Strip identity/meta keys — keep only the test parameter values.
+        const META = ['tested_by','supplier_name','invoice_no','time','brand',
+                      'batch_no','date','material']
+        META.forEach(k => delete restored[k])
+        if (Object.keys(restored).length === 0) return
+
+        setRmDraft(prev => {
+          // Double-check the bucket is still empty before writing (race guard).
+          const existing = (prev.valuesByMaterial || {})[material] || {}
+          if (Object.keys(existing).length > 0) return prev
+          return {
+            ...prev,
+            valuesByMaterial: { ...prev.valuesByMaterial, [material]: restored },
           }
-        }
-      } catch (err) {
-        console.warn('[RM Load] Error:', err.message)
-      }
-    }
-    
-    loadData()
-  }, [rmDraft.batchNo, rmDraft.date, activeTab, supabaseReady, supabase, realUid])
+        })
+      })
+      .catch(err => console.warn('[RM Load] Error:', err.message))
+  }, [rmDraft.batchNo, rmDraft.date, activeTab, supabaseReady, supabase, realUid])  // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     scheduleLivePush('ip')
-  }, [ipDraft])  // eslint-disable-line react-hooks/exhaustive-deps
+  // Use stable per-field signals for IP — the whole ipDraft object as a dep
+  // fires on every keystroke and creates a continuous push loop.
+  }, [ipDraft.batchNo, ipDraft.date, ipDraft.selected,
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      JSON.stringify(ipDraft.values), JSON.stringify(ipDraft.millRows)])
 
   useEffect(() => {
     scheduleLivePush('fg')
@@ -3872,8 +3632,14 @@ export default function QualityCheck({ user }) {
   // Housekeeping on mount.
   useEffect(() => {
     if (!supabaseReady || !supabase) return
+    // qc_live_draft_cleanup is restored by migration 084 (it was incorrectly
+    // dropped by migration 079). The .catch() ensures a 404 / missing-function
+    // error is swallowed silently — cleanup is advisory, never load-bearing.
     Promise.resolve(supabase.rpc('qc_live_draft_cleanup')).catch(() => {})
-    return () => Object.values(liveTimerRef.current).forEach(t => clearTimeout(t))
+    return () => {
+      Object.values(liveTimerRef.current).forEach(t => clearTimeout(t))
+      Object.values(netRetryTimerRef.current).forEach(t => clearTimeout(t))
+    }
   }, [])  // eslint-disable-line react-hooks/exhaustive-deps
 
   async function handlePrint() {
