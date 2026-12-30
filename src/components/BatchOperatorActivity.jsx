@@ -442,7 +442,7 @@ export default function BatchOperatorActivity() {
 
     let ch = supabase.channel('production_activity_batch_op')
     ;['operator_shared_draft', 'process_job_cards', 'batch_traceability', 'slurry_consumption'].forEach(table => {
-      ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, () => { fetchAll() })
+      ch = ch.on('postgres_changes', { event: 'UPDATE', schema: 'public', table }, () => { fetchAll() })
     })
     ch.subscribe()
     channelRef.current = ch

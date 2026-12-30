@@ -539,11 +539,12 @@ export default function ProductionActivity() {
       const now = Date.now()
       const dryerMap = new Map()
       
-      // Fetch saved records from dryer_logs (no limit, we'll filter in code)
+      // Fetch saved records from dryer_logs (limit to 500 recent records)
       const dryerSavedRes = await supabase
         .from('dryer_logs')
         .select('id, dryer_type, date, operator, log_rows, created_at')
         .order('created_at', { ascending: false })
+        .limit(500)
 
       if (dryerSavedRes.data && Array.isArray(dryerSavedRes.data)) {
         dryerSavedRes.data.forEach(r => {
@@ -571,6 +572,7 @@ export default function ProductionActivity() {
         .select('dryer_type, log_date, hour, shift, values, operator, last_saved_at')
         .order('log_date', { ascending: false })
         .order('hour', { ascending: true })
+        .limit(500)
 
       if (dryerLiveRes.data && Array.isArray(dryerLiveRes.data)) {
         // Group live entries by dryer+date
@@ -671,6 +673,7 @@ export default function ProductionActivity() {
         .select('id, uid, tab, batch_no, date, grade, material, product, values, saved_at, updated_at')
         .or(`date.gte.${qcDateCutoff},updated_at.gte.${cutoffQc}`)
         .order('updated_at', { ascending: false })
+        .limit(500)
       
       // Fetch recently saved records (last 36h)
       const qcSavedRes = await supabase
@@ -678,6 +681,7 @@ export default function ProductionActivity() {
         .select('id, created_at, tab, date, tested_by, values')
         .gte('created_at', cutoffQc)
         .order('created_at', { ascending: false })
+        .limit(500)
 
       console.log('[PA] QC fetch - live:', qcLiveRes.data?.length || 0, 'saved:', qcSavedRes.data?.length || 0)
       
@@ -807,13 +811,13 @@ export default function ProductionActivity() {
 
     const channel = supabase
       .channel('production_activity')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'dryer_hourly_draft' }, () => fetchRows())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'dryer_logs' }, () => fetchRows())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'qc_live_draft'   }, () => fetchRows())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'quality_control_records' }, () => fetchRows())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'operator_shared_draft'       }, () => fetchRows())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'slurry_operator_job_cards'   }, () => fetchRows())
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'slurry_operator_motor_amp'   }, () => fetchRows())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'dryer_hourly_draft' }, () => fetchRows())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'dryer_logs' }, () => fetchRows())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'qc_live_draft'   }, () => fetchRows())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'quality_control_records' }, () => fetchRows())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'operator_shared_draft'       }, () => fetchRows())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'slurry_operator_job_cards'   }, () => fetchRows())
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'slurry_operator_motor_amp'   }, () => fetchRows())
       .subscribe()
     channelRef.current = channel
 

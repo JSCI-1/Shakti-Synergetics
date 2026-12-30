@@ -363,7 +363,7 @@ export default function SlurryOperatorActivity() {
 
     let ch = supabase.channel('production_activity_slurry_op')
     ;['operator_shared_draft', 'slurry_operator_job_cards', 'slurry_operator_motor_amp'].forEach(table => {
-      ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, () => fetchAll())
+      ch = ch.on('postgres_changes', { event: 'UPDATE', schema: 'public', table }, () => fetchAll())
     })
     ch.subscribe()
     channelRef.current = ch
