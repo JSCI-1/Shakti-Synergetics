@@ -14,6 +14,8 @@ const BatchOperatorRecords = lazy(() => import('./components/BatchOperatorRecord
 const DryerRecords         = lazy(() => import('./components/DryerRecords.jsx'))
 const QualityRecords       = lazy(() => import('./components/QualityCheck/MyRecords.jsx'))
 const SlurryOperatorRecords = lazy(() => import('./components/SlurryOperatorRecords.jsx'))
+const FloorIncharge = lazy(() => import('./components/FloorIncharge.jsx'))
+const FloorInchargeRecords = lazy(() => import('./components/FloorInchargeRecords.jsx'))
 
 // Dryer fan icon (admin panel only)
 const FanIcon = (
@@ -40,6 +42,8 @@ const SECTIONS = [
   { key: 'dryer',      label: 'Dryer Operator',      icon: FanIcon, tone: 'cyan',   render: u => <DryerSection user={u} /> },
   { key: 'dryerrec',   label: 'Dryer Operator Records', icon: '📋', tone: 'cyan',   render: () => <DryerRecords /> },
   { key: 'store',      label: 'Store',               icon: '🏪', tone: 'teal',   render: () => <p className="adm-empty">The Store section has no page yet.</p> },
+  { key: 'floorincharge', label: 'Floor Incharge', icon: '👷', tone: 'indigo', render: u => <FloorIncharge user={u} /> },
+  { key: 'floorinchargerec', label: 'Floor Incharge Records', icon: '📋', tone: 'indigo', render: () => <FloorInchargeRecords /> },
 ]
 // "919876543210" / "+919876543210" -> "+91 98765 43210"
 function formatPhone(raw) {

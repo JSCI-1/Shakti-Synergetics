@@ -106,7 +106,8 @@ export default function App() {
     }
 
     localStorage.setItem('jsci_user', JSON.stringify(profile))
-    localStorage.setItem('draft_uid', profile.id)
+    // Store the Supabase auth UUID (session.user.id) for database foreign keys
+    localStorage.setItem('draft_uid', session.user.id)
     applyUser(profile)
     return profile
   }

@@ -1,0 +1,551 @@
+import React, { useState, useEffect, useRef } from 'react'
+import { useUserId } from '../utils/useDraft.js'
+import { supabase, supabaseReady } from '../supabaseClient'
+import './FloorIncharge.css'
+
+// ── Shared workspace key — same for all floor incharge operators ──
+const WORKSPACE_ID = 'floor_incharge'
+
+// ── Map frontend row fields → database column names ──
+function rowToDb(tableType, row, userId, userName) {
+  const base = {
+    workspace_id: WORKSPACE_ID,
+    user_id: userId,
+    user_name: userName,
+    created_by: userId,
+    last_edited_by: userId,
+    last_edited_at: new Date().toISOString(),
+    table_type: tableType,
+    status: 'draft',
+    is_permanent: false,
+    date: row.date || null,
+    material_grade: row.materialGrade || null,
+    batch_no: row.batchNo || null,
+  }
+  if (tableType === 'daily_repacking') {
+    return { ...base,
+      old_brand: row.oldBrand || null, old_packing: row.oldPacking || null,
+      new_brand: row.newBrand || null, new_packing: row.newPacking || null,
+      input: row.input || null, output: row.output || null, loss: row.loss || null,
+    }
+  }
+  if (tableType === 'screening') {
+    return { ...base,
+      input_quantity: row.inputQuantity || null, granules: row.granules || null,
+      fines: row.fines || null, process_loss: row.processLoss || null,
+    }
+  }
+  if (tableType === 'dispatch') {
+    return { ...base,
+      vehicle_no: row.vehicleNo || null, customer_name: row.customerName || null,
+      packing_size: row.packingSize || null, no_of_bags: row.noOfBags || null,
+      total_quantity: row.totalQuantity || null,
+    }
+  }
+  return base
+}
+
+// ── Map database row → frontend field names ──
+function dbToRow(tableType, dbRow) {
+  const base = {
+    _id: dbRow.id,
+    _lastEditedBy: dbRow.last_edited_by,
+    date: dbRow.date || '',
+    materialGrade: dbRow.material_grade || '',
+    batchNo: dbRow.batch_no || '',
+  }
+  if (tableType === 'daily_repacking') {
+    return { ...base,
+      oldBrand: dbRow.old_brand || '', oldPacking: dbRow.old_packing || '',
+      newBrand: dbRow.new_brand || '', newPacking: dbRow.new_packing || '',
+      input: dbRow.input || '', output: dbRow.output || '', loss: dbRow.loss || '',
+    }
+  }
+  if (tableType === 'screening') {
+    return { ...base,
+      inputQuantity: dbRow.input_quantity || '', granules: dbRow.granules || '',
+      fines: dbRow.fines || '', processLoss: dbRow.process_loss || '',
+    }
+  }
+  if (tableType === 'dispatch') {
+    return { ...base,
+      vehicleNo: dbRow.vehicle_no || '', customerName: dbRow.customer_name || '',
+      packingSize: dbRow.packing_size || '', noOfBags: dbRow.no_of_bags || '',
+      totalQuantity: dbRow.total_quantity || '',
+    }
+  }
+  return base
+}
+
+function emptyDailyRow()    { return { _id: null, date: '', materialGrade: '', batchNo: '', oldBrand: '', oldPacking: '', newBrand: '', newPacking: '', input: '', output: '', loss: '' } }
+function emptyScreeningRow(){ return { _id: null, date: '', materialGrade: '', batchNo: '', inputQuantity: '', granules: '', fines: '', processLoss: '' } }
+function emptyDispatchRow() { return { _id: null, date: '', vehicleNo: '', customerName: '', materialGrade: '', batchNo: '', packingSize: '', noOfBags: '', totalQuantity: '' } }
+
+export default function FloorIncharge({ user }) {
+  const userId = useUserId()
+
+  const [activeTable, setActiveTable]         = useState('daily_repacking')
+  const [showConfirmation, setShowConfirmation] = useState(false)
+  const [isSaving, setIsSaving]               = useState(false)
+  const [message, setMessage]                 = useState('')
+
+  const [dailyRepackingData, setDailyRepackingData] = useState([emptyDailyRow()])
+  const [screeningData,      setScreeningData]      = useState([emptyScreeningRow()])
+  const [dispatchData,       setDispatchData]       = useState([emptyDispatchRow()])
+
+  const [dailyFinalized,     setDailyFinalized]     = useState(false)
+  const [screeningFinalized, setScreeningFinalized] = useState(false)
+  const [dispatchFinalized,  setDispatchFinalized]  = useState(false)
+
+  // Keep a stable ref to userId so debounced callbacks always see the latest value
+  const userIdRef = useRef(userId)
+  useEffect(() => { userIdRef.current = userId }, [userId])
+
+  // Debounce timers keyed by `${tableType}_${rowIndex}`
+  const debounceTimers = useRef({})
+
+  // ── Helper: get setter + current data for a table type ───────────────────
+  const tableState = {
+    daily_repacking: { setter: setDailyRepackingData, getData: () => dailyRepackingData },
+    screening:       { setter: setScreeningData,      getData: () => screeningData      },
+    dispatch:        { setter: setDispatchData,       getData: () => dispatchData       },
+  }
+
+  // ── Load all shared draft rows from database on mount ─────────────────────
+  useEffect(() => {
+    if (!userId || !supabaseReady) return
+    loadAllDrafts()
+  }, [userId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const loadAllDrafts = async () => {
+    console.log('[FloorIncharge] Loading all shared drafts from database...')
+    try {
+      const { data, error } = await supabase
+        .from('floor_incharge')
+        .select('*')
+        .eq('workspace_id', WORKSPACE_ID)
+        .eq('status', 'draft')
+        .order('created_at', { ascending: true })
+
+      if (error) { console.error('[FloorIncharge] Load error:', error); return }
+      console.log(`[FloorIncharge] Loaded ${data?.length ?? 0} rows from database:`, data)
+      if (!data || data.length === 0) return
+
+      const daily     = data.filter(r => r.table_type === 'daily_repacking').map(r => dbToRow('daily_repacking', r))
+      const screening = data.filter(r => r.table_type === 'screening').map(r => dbToRow('screening', r))
+      const dispatch  = data.filter(r => r.table_type === 'dispatch').map(r => dbToRow('dispatch', r))
+
+      console.log(`[FloorIncharge] daily_repacking rows: ${daily.length}, screening: ${screening.length}, dispatch: ${dispatch.length}`)
+
+      if (daily.length     > 0) setDailyRepackingData(daily)
+      if (screening.length > 0) setScreeningData(screening)
+      if (dispatch.length  > 0) setDispatchData(dispatch)
+    } catch (err) {
+      console.error('[FloorIncharge] Load exception:', err)
+    }
+  }
+
+  // ── Supabase Realtime — live updates from other users ────────────────────
+  // NOTE: No filter here — we filter in the handler instead.
+  //       Supabase Realtime column filters require REPLICA IDENTITY FULL
+  //       which may not be set. Filtering in JS is safe for all setups.
+  useEffect(() => {
+    if (!supabaseReady || !userId) return
+
+    const channel = supabase
+      .channel('floor_incharge_shared')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'floor_incharge' },
+        (payload) => {
+          const { eventType, new: newRow, old: oldRow } = payload
+          console.log(`[FloorIncharge] Realtime event received — type: ${eventType}`, payload)
+
+          if (eventType === 'INSERT' || eventType === 'UPDATE') {
+            if (!newRow) return
+            if (newRow.workspace_id !== WORKSPACE_ID) {
+              console.log('[FloorIncharge] Realtime ignored — different workspace:', newRow.workspace_id)
+              return
+            }
+            if (newRow.status !== 'draft') {
+              console.log('[FloorIncharge] Realtime ignored — not a draft row, status:', newRow.status)
+              return
+            }
+            if (newRow.last_edited_by === userIdRef.current) {
+              console.log('[FloorIncharge] Realtime ignored — own edit, skipping UI update')
+              return
+            }
+
+            console.log(`[FloorIncharge] Realtime applying ${eventType} from another user — table: ${newRow.table_type}, id: ${newRow.id}`)
+            const tableType  = newRow.table_type
+            const mappedRow  = dbToRow(tableType, newRow)
+            const { setter } = tableState[tableType] || {}
+            if (!setter) return
+
+            setter(prev => {
+              const idx = prev.findIndex(r => r._id === newRow.id)
+              if (idx >= 0) {
+                console.log(`[FloorIncharge] Realtime updated existing row at index ${idx}`)
+                const updated = [...prev]
+                updated[idx] = mappedRow
+                return updated
+              }
+              console.log('[FloorIncharge] Realtime added new row from another user')
+              return [...prev, mappedRow]
+            })
+          }
+
+          if (eventType === 'DELETE') {
+            const tableType = oldRow?.table_type
+            if (!tableType) return
+            console.log(`[FloorIncharge] Realtime DELETE — table: ${tableType}, id: ${oldRow.id}`)
+            const { setter } = tableState[tableType] || {}
+            if (!setter) return
+            setter(prev => prev.filter(r => r._id !== oldRow.id))
+          }
+        }
+      )
+      .subscribe((status) => {
+        console.log('[FloorIncharge] Realtime subscription status:', status)
+      })
+
+    return () => { supabase.removeChannel(channel) }
+  }, [userId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // ── Debounced upsert to database (last-write-wins) ────────────────────────
+  // FIX: use userIdRef.current inside timeout so it's never stale.
+  // FIX: pass rowIndex so new rows get their _id written back correctly.
+  const scheduleSave = (tableType, row, rowIndex) => {
+    const key = `${tableType}_${rowIndex}`
+    if (debounceTimers.current[key]) clearTimeout(debounceTimers.current[key])
+
+    debounceTimers.current[key] = setTimeout(async () => {
+      const uid = userIdRef.current
+      if (!supabaseReady || !uid) {
+        console.warn('[FloorIncharge] scheduleSave skipped — supabaseReady:', supabaseReady, 'userId:', uid)
+        return
+      }
+
+      try {
+        const userName = user?.name || 'Unknown'
+        const dbRow = rowToDb(tableType, row, uid, userName)
+
+        if (row._id) {
+          console.log(`[FloorIncharge] UPDATE row — table: ${tableType}, id: ${row._id}`, dbRow)
+          const { error } = await supabase
+            .from('floor_incharge')
+            .update(dbRow)
+            .eq('id', row._id)
+          if (error) {
+            console.error('[FloorIncharge] UPDATE error:', error)
+          } else {
+            console.log(`[FloorIncharge] UPDATE success — table: ${tableType}, id: ${row._id}`)
+          }
+        } else {
+          console.log(`[FloorIncharge] INSERT new row — table: ${tableType}`, dbRow)
+          const { data, error } = await supabase
+            .from('floor_incharge')
+            .insert(dbRow)
+            .select('id')
+            .single()
+          if (error) {
+            console.error('[FloorIncharge] INSERT error:', error)
+            return
+          }
+          console.log(`[FloorIncharge] INSERT success — new id: ${data?.id}`)
+          if (data?.id) {
+            const { setter } = tableState[tableType]
+            setter(prev => {
+              const updated = [...prev]
+              if (updated[rowIndex] && updated[rowIndex]._id === null) {
+                updated[rowIndex] = { ...updated[rowIndex], _id: data.id }
+              }
+              return updated
+            })
+          }
+        }
+      } catch (err) {
+        console.error('[FloorIncharge] scheduleSave exception:', err)
+      }
+    }, 600)
+  }
+
+  // ── Row change handler ────────────────────────────────────────────────────
+  const handleChange = (tableType, setter, data, index, field, value) => {
+    const updated = [...data]
+    updated[index] = { ...updated[index], [field]: value }
+    setter(updated)
+    scheduleSave(tableType, updated[index], index)
+  }
+
+  // ── Add row ───────────────────────────────────────────────────────────────
+  const handleAddRow = (setter, data, emptyFn) => {
+    setter([...data, emptyFn()])
+  }
+
+  // ── Delete row ────────────────────────────────────────────────────────────
+  const handleDeleteRow = async (tableType, setter, data, index) => {
+    const row = data[index]
+    if (row._id && supabaseReady) {
+      const { error } = await supabase.from('floor_incharge').delete().eq('id', row._id)
+      if (error) console.error('Delete error:', error)
+    }
+    setter(data.filter((_, i) => i !== index))
+  }
+
+  // ── Permanent save (finalize) ─────────────────────────────────────────────
+  const handlePermanentSave = async (tableType, rows) => {
+    if (!supabaseReady || !userId) return
+    setIsSaving(true)
+    try {
+      const userName = user?.name || 'Unknown'
+      for (const row of rows) {
+        const hasData = Object.entries(row)
+          .filter(([k]) => !k.startsWith('_'))
+          .some(([, v]) => v !== '')
+        if (!hasData) continue
+
+        const dbRow = {
+          ...rowToDb(tableType, row, userId, userName),
+          status: 'finalized',
+          is_permanent: true,
+          finalized_at: new Date().toISOString(),
+        }
+
+        if (row._id) {
+          await supabase.from('floor_incharge').update(dbRow).eq('id', row._id)
+        } else {
+          await supabase.from('floor_incharge').insert(dbRow)
+        }
+      }
+
+      // Remove all rows from the screen and reset to empty state
+      if (tableType === 'daily_repacking') {
+        setDailyRepackingData([emptyDailyRow()])
+        setDailyFinalized(false)
+      }
+      if (tableType === 'screening') {
+        setScreeningData([emptyScreeningRow()])
+        setScreeningFinalized(false)
+      }
+      if (tableType === 'dispatch') {
+        setDispatchData([emptyDispatchRow()])
+        setDispatchFinalized(false)
+      }
+
+      setMessage('Data saved permanently!')
+      setTimeout(() => setMessage(''), 3000)
+    } catch (err) {
+      setMessage('Error saving: ' + err.message)
+      setTimeout(() => setMessage(''), 3000)
+    }
+    setIsSaving(false)
+    setShowConfirmation(false)
+  }
+
+  const getCurrentSaveFunction = () => {
+    if (activeTable === 'daily_repacking') return () => handlePermanentSave('daily_repacking', dailyRepackingData)
+    if (activeTable === 'screening')       return () => handlePermanentSave('screening', screeningData)
+    if (activeTable === 'dispatch')        return () => handlePermanentSave('dispatch', dispatchData)
+  }
+
+  // ── Status helpers ────────────────────────────────────────────────────────
+  const hasData = (rows) => rows.some(row =>
+    Object.entries(row).filter(([k]) => !k.startsWith('_')).some(([, v]) => v !== '')
+  )
+  const getStatus = (rows, finalized) => {
+    if (!hasData(rows)) return 'empty'
+    return finalized ? 'finalized' : 'draft'
+  }
+
+  const tableButtons = [
+    { key: 'daily_repacking', label: 'Daily Repacking', labelHi: 'दैनिक रीपैकिंग' },
+    { key: 'screening',       label: 'Screening',       labelHi: 'स्क्रीनिंग'     },
+    { key: 'dispatch',        label: 'Dispatch',        labelHi: 'डिस्पैच'        },
+  ]
+
+  return (
+    <div className="fi-wrapper">
+      {/* Header */}
+      <div className="fi-header-bar">
+        <div className="fi-title-main">
+          Floor Incharge Report
+          <span className="fi-title-sep">/</span>
+          <span className="fi-title-hi">फ्लोर इनचार्ज रिपोर्ट</span>
+        </div>
+      </div>
+
+      {/* Tabs */}
+      <div className="fi-tab-bar">
+        {tableButtons.map(btn => (
+          <button
+            key={btn.key}
+            className={`fi-tab-btn ${activeTable === btn.key ? 'fi-tab-active' : ''}`}
+            onClick={() => setActiveTable(btn.key)}
+          >
+            {btn.label}
+            <span className="fi-tab-sep">/</span>
+            <span className="fi-tab-hi">{btn.labelHi}</span>
+          </button>
+        ))}
+      </div>
+
+      {/* Daily Repacking */}
+      {activeTable === 'daily_repacking' && (
+        <div className="fi-content">
+          <div className="fi-mat-title">
+            Daily Repacking
+            {getStatus(dailyRepackingData, dailyFinalized) !== 'empty' && (
+              <span className={`fi-status-badge fi-status-${getStatus(dailyRepackingData, dailyFinalized)}`}>
+                {getStatus(dailyRepackingData, dailyFinalized) === 'finalized' ? 'Finalized' : 'Draft'}
+              </span>
+            )}
+          </div>
+          <div className="fi-table-wrap">
+            <table className="fi-table">
+              <thead>
+                <tr>
+                  <th>Date</th><th>Material Grade</th><th>Batch No.</th>
+                  <th>Old Brand</th><th>Old Packing</th>
+                  <th>New Brand</th><th>New Packing</th>
+                  <th>Input</th><th>Output</th><th>Loss</th>
+                  <th style={{ width: '40px', textAlign: 'center' }}>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dailyRepackingData.map((row, idx) => (
+                  <tr key={row._id || `dr_${idx}`}>
+                    <td><input type="date"  value={row.date}          onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'date', e.target.value)}          className="fi-input" /></td>
+                    <td><input type="text"  value={row.materialGrade} onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'materialGrade', e.target.value)} className="fi-input" /></td>
+                    <td><input type="text"  value={row.batchNo}       onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'batchNo', e.target.value)}       className="fi-input" /></td>
+                    <td><input type="text"  value={row.oldBrand}      onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'oldBrand', e.target.value)}      className="fi-input" /></td>
+                    <td><input type="text"  value={row.oldPacking}    onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'oldPacking', e.target.value)}    className="fi-input" /></td>
+                    <td><input type="text"  value={row.newBrand}      onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'newBrand', e.target.value)}      className="fi-input" /></td>
+                    <td><input type="text"  value={row.newPacking}    onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'newPacking', e.target.value)}    className="fi-input" /></td>
+                    <td><input type="text"  value={row.input}         onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'input', e.target.value)}         className="fi-input" /></td>
+                    <td><input type="text"  value={row.output}        onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'output', e.target.value)}        className="fi-input" /></td>
+                    <td><input type="text"  value={row.loss}          onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'loss', e.target.value)}          className="fi-input" /></td>
+                    <td className="fi-action-cell"><button onClick={() => handleDeleteRow('daily_repacking', setDailyRepackingData, dailyRepackingData, idx)} className="fi-btn-delete">✕</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="fi-controls">
+            <button onClick={() => handleAddRow(setDailyRepackingData, dailyRepackingData, emptyDailyRow)} className="fi-btn-add">+ Add Row</button>
+            <button onClick={() => setShowConfirmation(true)} className="fi-btn-save" disabled={isSaving}>💾 Save</button>
+          </div>
+        </div>
+      )}
+
+      {/* Screening */}
+      {activeTable === 'screening' && (
+        <div className="fi-content">
+          <div className="fi-mat-title">
+            Screening
+            {getStatus(screeningData, screeningFinalized) !== 'empty' && (
+              <span className={`fi-status-badge fi-status-${getStatus(screeningData, screeningFinalized)}`}>
+                {getStatus(screeningData, screeningFinalized) === 'finalized' ? 'Finalized' : 'Draft'}
+              </span>
+            )}
+          </div>
+          <div className="fi-table-wrap">
+            <table className="fi-table">
+              <thead>
+                <tr>
+                  <th>Date</th><th>Material Grade</th><th>Batch No.</th>
+                  <th>Input Quantity</th><th>Granules</th><th>Fines</th><th>Process Loss</th>
+                  <th style={{ width: '40px', textAlign: 'center' }}>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {screeningData.map((row, idx) => (
+                  <tr key={row._id || `sc_${idx}`}>
+                    <td><input type="date" value={row.date}          onChange={e => handleChange('screening', setScreeningData, screeningData, idx, 'date', e.target.value)}          className="fi-input" /></td>
+                    <td><input type="text" value={row.materialGrade} onChange={e => handleChange('screening', setScreeningData, screeningData, idx, 'materialGrade', e.target.value)} className="fi-input" /></td>
+                    <td><input type="text" value={row.batchNo}       onChange={e => handleChange('screening', setScreeningData, screeningData, idx, 'batchNo', e.target.value)}       className="fi-input" /></td>
+                    <td><input type="text" value={row.inputQuantity} onChange={e => handleChange('screening', setScreeningData, screeningData, idx, 'inputQuantity', e.target.value)} className="fi-input" /></td>
+                    <td><input type="text" value={row.granules}      onChange={e => handleChange('screening', setScreeningData, screeningData, idx, 'granules', e.target.value)}      className="fi-input" /></td>
+                    <td><input type="text" value={row.fines}         onChange={e => handleChange('screening', setScreeningData, screeningData, idx, 'fines', e.target.value)}         className="fi-input" /></td>
+                    <td><input type="text" value={row.processLoss}   onChange={e => handleChange('screening', setScreeningData, screeningData, idx, 'processLoss', e.target.value)}   className="fi-input" /></td>
+                    <td className="fi-action-cell"><button onClick={() => handleDeleteRow('screening', setScreeningData, screeningData, idx)} className="fi-btn-delete">✕</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="fi-controls">
+            <button onClick={() => handleAddRow(setScreeningData, screeningData, emptyScreeningRow)} className="fi-btn-add">+ Add Row</button>
+            <button onClick={() => setShowConfirmation(true)} className="fi-btn-save" disabled={isSaving}>💾 Save</button>
+          </div>
+        </div>
+      )}
+
+      {/* Dispatch */}
+      {activeTable === 'dispatch' && (
+        <div className="fi-content">
+          <div className="fi-mat-title">
+            Dispatch
+            {getStatus(dispatchData, dispatchFinalized) !== 'empty' && (
+              <span className={`fi-status-badge fi-status-${getStatus(dispatchData, dispatchFinalized)}`}>
+                {getStatus(dispatchData, dispatchFinalized) === 'finalized' ? 'Finalized' : 'Draft'}
+              </span>
+            )}
+          </div>
+          <div className="fi-table-wrap">
+            <table className="fi-table">
+              <thead>
+                <tr>
+                  <th>Date</th><th>Vehicle No.</th><th>Customer Name</th>
+                  <th>Material Grade</th><th>Batch No.</th>
+                  <th>Packing Size</th><th>No. of Bags</th><th>Total Quantity</th>
+                  <th style={{ width: '40px', textAlign: 'center' }}>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dispatchData.map((row, idx) => (
+                  <tr key={row._id || `di_${idx}`}>
+                    <td><input type="date" value={row.date}          onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'date', e.target.value)}          className="fi-input" /></td>
+                    <td><input type="text" value={row.vehicleNo}     onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'vehicleNo', e.target.value)}     className="fi-input" /></td>
+                    <td><input type="text" value={row.customerName}  onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'customerName', e.target.value)}  className="fi-input" /></td>
+                    <td><input type="text" value={row.materialGrade} onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'materialGrade', e.target.value)} className="fi-input" /></td>
+                    <td><input type="text" value={row.batchNo}       onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'batchNo', e.target.value)}       className="fi-input" /></td>
+                    <td><input type="text" value={row.packingSize}   onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'packingSize', e.target.value)}   className="fi-input" /></td>
+                    <td><input type="text" value={row.noOfBags}      onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'noOfBags', e.target.value)}      className="fi-input" /></td>
+                    <td><input type="text" value={row.totalQuantity} onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'totalQuantity', e.target.value)} className="fi-input" /></td>
+                    <td className="fi-action-cell"><button onClick={() => handleDeleteRow('dispatch', setDispatchData, dispatchData, idx)} className="fi-btn-delete">✕</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="fi-controls">
+            <button onClick={() => handleAddRow(setDispatchData, dispatchData, emptyDispatchRow)} className="fi-btn-add">+ Add Row</button>
+            <button onClick={() => setShowConfirmation(true)} className="fi-btn-save" disabled={isSaving}>💾 Save</button>
+          </div>
+        </div>
+      )}
+
+      {/* Message */}
+      {message && <div className="fi-message">{message}</div>}
+
+      {/* Confirmation Dialog */}
+      {showConfirmation && (
+        <div className="fi-confirmation-overlay">
+          <div className="fi-confirmation-dialog">
+            <h3>Confirm Permanent Save</h3>
+            <p>Mark this data as permanent? Status will change from Draft to Finalized.</p>
+            <div className="fi-confirmation-buttons">
+              <button onClick={() => getCurrentSaveFunction()()} className="fi-btn-confirm-yes" disabled={isSaving}>
+                {isSaving ? 'Saving...' : 'Yes'}
+              </button>
+              <button onClick={() => setShowConfirmation(false)} className="fi-btn-confirm-no" disabled={isSaving}>
+                No
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

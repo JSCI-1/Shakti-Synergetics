@@ -56,7 +56,7 @@ export default function LoginPage({ onLogin }) {
     setError('')
     setLoading(true)
 
-    const { error: verifyErr } = await supabase.auth.verifyOtp({
+    const { data: authData, error: verifyErr } = await supabase.auth.verifyOtp({
       phone: fullPhone, token: otp.trim(), type: 'sms',
     })
 
@@ -92,7 +92,8 @@ export default function LoginPage({ onLogin }) {
     }
 
     localStorage.setItem('jsci_user', JSON.stringify(profile))
-    localStorage.setItem('draft_uid', profile.id)
+    // Store the Supabase auth UUID (authData.user.id) for database foreign keys
+    localStorage.setItem('draft_uid', authData.user.id)
     onLogin(profile)
   }
 
