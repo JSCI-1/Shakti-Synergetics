@@ -73,7 +73,7 @@ export default function FloorInchargeRecords() {
 
   const tableButtons = [
     { key: 'daily_repacking', label: 'Daily Repacking', labelHi: 'दैनिक रीपैकिंग' },
-    { key: 'screening',       label: 'Screening',       labelHi: 'स्क्रीनिंग'     },
+    { key: 'screening',       label: 'Re-screening',     labelHi: 'पुन: स्क्रीनिंग'   },
     { key: 'dispatch',        label: 'Dispatch',        labelHi: 'डिस्पैच'        },
   ]
 
@@ -166,11 +166,11 @@ export default function FloorInchargeRecords() {
         </div>
       )}
 
-      {/* Screening Records */}
+      {/* Re-screening Records */}
       {activeTable === 'screening' && (
         <div className="fi-content">
           <div className="fi-mat-title">
-            Screening Records
+            Re-screening Records
             <span className={`fi-status-badge fi-status-finalized`}>
               {screeningRecords.length} Records
             </span>
@@ -228,10 +228,10 @@ export default function FloorInchargeRecords() {
             <table className="fi-table">
               <thead>
                 <tr>
-                  <th>Date</th><th>Vehicle No</th><th>Customer Name</th>
+                  <th>Vehicle No.</th><th>Customer Name</th>
                   <th>Material Grade</th><th>Batch No.</th>
-                  <th>Packing Size</th><th>No of Bags</th>
-                  <th>Total Quantity</th><th>Saved By</th><th>Saved At</th>
+                  <th>Packing Size</th><th>No. of Bags</th><th>Quantity</th><th>Total Quantity</th>
+                  <th>Saved By</th><th>Saved At</th>
                 </tr>
               </thead>
               <tbody>
@@ -242,22 +242,94 @@ export default function FloorInchargeRecords() {
                     </td>
                   </tr>
                 ) : (
-                  dispatchRecords.map((row) => (
-                    <tr key={row.id}>
-                      <td>{row.date || '—'}</td>
-                      <td>{row.vehicle_no || '—'}</td>
-                      <td>{row.customer_name || '—'}</td>
-                      <td>{row.material_grade || '—'}</td>
-                      <td>{row.batch_no || '—'}</td>
-                      <td>{row.packing_size || '—'}</td>
-                      <td>{row.no_of_bags || '—'}</td>
-                      <td>{row.total_quantity || '—'}</td>
-                      <td>{row.user_name || '—'}</td>
-                      <td style={{ fontSize: '11px', color: '#666' }}>
-                        {row.finalized_at ? new Date(row.finalized_at).toLocaleDateString('en-IN') : '—'}
-                      </td>
-                    </tr>
-                  ))
+                  dispatchRecords.map((row) => {
+                    // Parse batch data from JSON strings
+                    let batches = []
+                    let packingSizes = []
+                    let noOfBags = []
+                    let totalQty = row.total_quantity || ''
+
+                    try {
+                      batches = row.batch_no ? row.batch_no.split(',').map(b => b.trim()).filter(b => b) : []
+                      packingSizes = row.packing_size ? JSON.parse(row.packing_size) : []
+                      noOfBags = row.no_of_bags ? JSON.parse(row.no_of_bags) : []
+                    } catch (e) {
+                      console.error('Error parsing dispatch record:', e)
+                    }
+
+                    // Calculate quantities
+                    const quantities = packingSizes.map((size, idx) => {
+                      const pSize = parseFloat(size) || 0
+                      const nBags = parseFloat(noOfBags[idx]) || 0
+                      return pSize * nBags
+                    })
+
+                    return (
+                      <tr key={row.id}>
+                        <td style={{ fontWeight: 600 }}>{row.vehicle_no || '—'}</td>
+                        <td style={{ fontWeight: 600 }}>{row.customer_name || '—'}</td>
+                        <td style={{ fontWeight: 600 }}>{row.material_grade || '—'}</td>
+                        
+                        {/* Batch No. Column - Stacked */}
+                        <td className="fi-batch-cell">
+                          <div className="fi-batch-container">
+                            {batches.map((batch, idx) => (
+                              <div key={idx} className="fi-batch-item-record">
+                                <span className="fi-batch-text">{batch}</span>
+                              </div>
+                            ))}
+                            {batches.length === 0 && <div style={{ color: '#aaa' }}>—</div>}
+                          </div>
+                        </td>
+                        
+                        {/* Packing Size Column - Stacked */}
+                        <td className="fi-packing-cell">
+                          <div className="fi-packing-container">
+                            {packingSizes.map((size, idx) => (
+                              <div key={idx} className="fi-packing-display">
+                                {size || '—'}
+                              </div>
+                            ))}
+                            {packingSizes.length === 0 && <div style={{ color: '#aaa' }}>—</div>}
+                          </div>
+                        </td>
+                        
+                        {/* No. of Bags Column - Stacked */}
+                        <td className="fi-packing-cell">
+                          <div className="fi-packing-container">
+                            {noOfBags.map((bags, idx) => (
+                              <div key={idx} className="fi-packing-display">
+                                {bags || '—'}
+                              </div>
+                            ))}
+                            {noOfBags.length === 0 && <div style={{ color: '#aaa' }}>—</div>}
+                          </div>
+                        </td>
+                        
+                        {/* Quantity Column - Stacked (Auto-calculated) */}
+                        <td className="fi-packing-cell">
+                          <div className="fi-packing-container">
+                            {quantities.map((qty, idx) => (
+                              <div key={idx} className="fi-quantity-display-record">
+                                {qty > 0 ? qty : '—'}
+                              </div>
+                            ))}
+                            {quantities.length === 0 && <div style={{ color: '#aaa' }}>—</div>}
+                          </div>
+                        </td>
+                        
+                        {/* Total Quantity - Single value */}
+                        <td style={{ fontWeight: 700, color: '#b85c2c', textAlign: 'center', verticalAlign: 'middle' }}>
+                          {totalQty || '—'}
+                        </td>
+                        
+                        <td style={{ fontSize: '11px', color: '#666' }}>{row.user_name || '—'}</td>
+                        <td style={{ fontSize: '11px', color: '#666' }}>
+                          {row.finalized_at ? new Date(row.finalized_at).toLocaleDateString('en-IN') : '—'}
+                        </td>
+                      </tr>
+                    )
+                  })
                 )}
               </tbody>
             </table>
