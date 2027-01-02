@@ -120,6 +120,42 @@
   padding: 0;
 }
 
+/* ── Date Picker Bar ── */
+.fi-date-picker-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  background: #fafaf8;
+  border-bottom: 1px solid #e0dbd4;
+}
+
+.fi-date-picker-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #444;
+  white-space: nowrap;
+  margin: 0;
+}
+
+.fi-date-picker {
+  padding: 7px 10px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  font-size: 12px;
+  background: #fff;
+  color: #2d2d2d;
+  cursor: pointer;
+  font-family: inherit;
+  min-width: 140px;
+}
+
+.fi-date-picker:focus {
+  outline: none;
+  border-color: #b85c2c;
+  box-shadow: 0 0 0 2px rgba(184, 92, 44, 0.15);
+}
+
 /* ── Table ── */
 .fi-table-wrap {
   overflow-x: auto;
@@ -159,7 +195,10 @@
 
 .fi-action-cell {
   padding: 6px 4px;
-  text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
 }
 
 .fi-input {
@@ -179,6 +218,184 @@
   background: #fffbf5;
   border-color: #b85c2c;
   box-shadow: inset 0 0 2px rgba(184, 92, 44, 0.3);
+}
+
+/* ── Batch Number Editor (Dispatch tab) ── */
+.fi-batch-cell {
+  padding: 6px 4px !important;
+}
+
+.fi-batch-container {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fi-batch-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: #e8f4f8;
+  padding: 5px 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  border: 1px solid #b3dce6;
+}
+
+.fi-batch-text {
+  flex: 1;
+  font-weight: 600;
+  color: #0d5a7a;
+}
+
+.fi-batch-remove {
+  background: transparent;
+  border: none;
+  color: #0d5a7a;
+  cursor: pointer;
+  font-size: 16px;
+  padding: 0;
+  width: 20px;
+  height: 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 2px;
+  transition: all 0.15s;
+}
+
+.fi-batch-remove:hover {
+  background: #ffcccc;
+  color: #d9453f;
+}
+
+.fi-batch-input-row {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+
+.fi-batch-input {
+  flex: 1;
+  padding: 5px 6px;
+  border: 1px solid #ccc;
+  border-radius: 3px;
+  font-size: 11px;
+  background: #fff;
+  color: #2d2d2d;
+  font-family: inherit;
+}
+
+.fi-batch-input:focus {
+  outline: none;
+  border-color: #b85c2c;
+  box-shadow: inset 0 0 2px rgba(184, 92, 44, 0.3);
+}
+
+.fi-batch-add-btn {
+  background: #b85c2c;
+  border: 1px solid #b85c2c;
+  color: #fff;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 3px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+.fi-batch-add-btn:hover {
+  background: #9e4c22;
+  border-color: #9e4c22;
+}
+
+/* ── Packing Data Cells (Dispatch tab) ── */
+.fi-packing-cell {
+  padding: 6px 4px !important;
+}
+
+.fi-packing-container {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fi-packing-input {
+  width: 100%;
+  padding: 5px 6px;
+  border: 1px solid #ccc;
+  border-radius: 3px;
+  font-size: 11px;
+  background: #fff;
+  color: #2d2d2d;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+.fi-packing-input:focus {
+  outline: none;
+  border-color: #b85c2c;
+  box-shadow: inset 0 0 2px rgba(184, 92, 44, 0.3);
+}
+
+/* ── Quantity Display (Auto-calculated) ── */
+.fi-quantity-display {
+  width: 100%;
+  padding: 5px 6px;
+  border: 1px solid #e0e0e0;
+  border-radius: 3px;
+  font-size: 11px;
+  background: #f9f9f9;
+  color: #666;
+  text-align: center;
+  font-weight: 600;
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ── Total Quantity Display ── */
+.fi-total-qty-cell {
+  min-width: 150px !important;
+  width: 150px !important;
+  padding: 6px 4px !important;
+}
+
+.fi-total-qty-display {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid #b85c2c;
+  border-radius: 4px;
+  font-size: 13px;
+  background: #fff;
+  color: #b85c2c;
+  text-align: center;
+  font-weight: 700;
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ── Consistent Cell Widths ── */
+.fi-table td {
+  min-width: 120px;
+}
+
+.fi-batch-cell {
+  min-width: 200px !important;
+  width: 200px !important;
+}
+
+.fi-packing-cell {
+  min-width: 150px !important;
+  width: 150px !important;
 }
 
 .fi-btn-delete {
@@ -390,6 +607,21 @@
 
   .fi-tab-hi {
     display: none;
+  }
+
+  .fi-date-picker-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .fi-date-picker-label {
+    font-size: 11px;
+  }
+
+  .fi-date-picker {
+    width: 100%;
+    min-width: unset;
   }
 
   .fi-table {

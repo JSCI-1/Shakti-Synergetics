@@ -20,6 +20,17 @@
   overflow-x: hidden; /* contain any over-wide descendant within the content area */
 }
 
+/* ── Full width for Floor Incharge section ── */
+.main-content-full {
+  flex: 1;
+  padding: 20px 24px;
+  width: 100%;
+  margin: 0;
+  box-sizing: border-box;
+  min-width: 0;
+  overflow-x: auto;
+}
+
 /* ── Footer ── */
 .app-footer {
   background: #1a1a1a;

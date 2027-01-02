@@ -38,7 +38,8 @@ function rowToDb(tableType, row, userId, userName) {
   if (tableType === 'dispatch') {
     return { ...base,
       vehicle_no: row.vehicleNo || null, customer_name: row.customerName || null,
-      packing_size: row.packingSize || null, no_of_bags: row.noOfBags || null,
+      packing_size: JSON.stringify(row.packingSizeArray || []),
+      no_of_bags: JSON.stringify(row.noOfBagsArray || []),
       total_quantity: row.totalQuantity || null,
     }
   }
@@ -68,9 +69,13 @@ function dbToRow(tableType, dbRow) {
     }
   }
   if (tableType === 'dispatch') {
+    const packingSizeArray = dbRow.packing_size ? JSON.parse(dbRow.packing_size) : []
+    const noOfBagsArray = dbRow.no_of_bags ? JSON.parse(dbRow.no_of_bags) : []
     return { ...base,
       vehicleNo: dbRow.vehicle_no || '', customerName: dbRow.customer_name || '',
-      packingSize: dbRow.packing_size || '', noOfBags: dbRow.no_of_bags || '',
+      packingSizeArray: Array.isArray(packingSizeArray) ? packingSizeArray : [],
+      noOfBagsArray: Array.isArray(noOfBagsArray) ? noOfBagsArray : [],
+      quantityArray: [],
       totalQuantity: dbRow.total_quantity || '',
     }
   }
@@ -79,7 +84,103 @@ function dbToRow(tableType, dbRow) {
 
 function emptyDailyRow()    { return { _id: null, date: '', materialGrade: '', batchNo: '', oldBrand: '', oldPacking: '', newBrand: '', newPacking: '', input: '', output: '', loss: '' } }
 function emptyScreeningRow(){ return { _id: null, date: '', materialGrade: '', batchNo: '', inputQuantity: '', granules: '', fines: '', processLoss: '' } }
-function emptyDispatchRow() { return { _id: null, date: '', vehicleNo: '', customerName: '', materialGrade: '', batchNo: '', packingSize: '', noOfBags: '', totalQuantity: '' } }
+function emptyDispatchRow() { return { _id: null, date: '', vehicleNo: '', customerName: '', materialGrade: '', batchNo: '', packingSizeArray: [], noOfBagsArray: [], quantityArray: [], totalQuantity: '' } }
+
+  // ── Helper: apply tab date to all rows before saving ──
+  const applyDateToRows = (rows, date) => {
+    return rows.map(row => ({ ...row, date: date || '' }))
+  }
+
+  // ── Helper: parse batch numbers from comma-separated string ──
+  const parseBatchNumbers = (batchNoStr) => {
+    if (!batchNoStr) return []
+    return batchNoStr.split(',').map(b => b.trim()).filter(b => b !== '')
+  }
+
+  // ── Helper: join batch numbers into comma-separated string ──
+  const joinBatchNumbers = (batchArray) => {
+    return batchArray.filter(b => b.trim() !== '').join(', ')
+  }
+
+  // ── Helper: add batch number to row ──
+  const addBatchNumber = (tableType, setter, data, index, newBatchNo) => {
+    const updated = [...data]
+    const currentBatches = parseBatchNumbers(updated[index].batchNo)
+    if (!currentBatches.includes(newBatchNo)) {
+      currentBatches.push(newBatchNo)
+      
+      // Add empty packing data for dispatch
+      if (tableType === 'dispatch') {
+        updated[index].packingSizeArray = [...(updated[index].packingSizeArray || []), '']
+        updated[index].noOfBagsArray = [...(updated[index].noOfBagsArray || []), '']
+        updated[index].quantityArray = [...(updated[index].quantityArray || []), '']
+      }
+    }
+    updated[index] = { ...updated[index], batchNo: joinBatchNumbers(currentBatches) }
+    setter(updated)
+    scheduleSave(tableType, updated[index], index)
+  }
+
+  // ── Helper: remove batch number from row ──
+  const removeBatchNumber = (tableType, setter, data, index, batchToRemove) => {
+    const updated = [...data]
+    const currentBatches = parseBatchNumbers(updated[index].batchNo)
+    const batchIdx = currentBatches.indexOf(batchToRemove)
+    
+    if (batchIdx >= 0) {
+      currentBatches.splice(batchIdx, 1)
+      
+      // Also remove corresponding packing data for dispatch
+      if (tableType === 'dispatch') {
+        if (updated[index].packingSizeArray) {
+          updated[index].packingSizeArray = updated[index].packingSizeArray.filter((_, i) => i !== batchIdx)
+        }
+        if (updated[index].noOfBagsArray) {
+          updated[index].noOfBagsArray = updated[index].noOfBagsArray.filter((_, i) => i !== batchIdx)
+        }
+        if (updated[index].quantityArray) {
+          updated[index].quantityArray = updated[index].quantityArray.filter((_, i) => i !== batchIdx)
+        }
+      }
+    }
+    
+    updated[index] = { ...updated[index], batchNo: joinBatchNumbers(currentBatches) }
+    setter(updated)
+    scheduleSave(tableType, updated[index], index)
+  }
+
+  // ── Helper: update packing data for dispatch and auto-calculate quantity ──
+  const updatePackingDataAndCalculate = (setter, data, rowIndex, batchIndex, field, value) => {
+    const updated = [...data]
+    const row = { ...updated[rowIndex] }
+    
+    if (field === 'packingSize') {
+      row.packingSizeArray = [...(row.packingSizeArray || [])]
+      row.packingSizeArray[batchIndex] = value
+    } else if (field === 'noOfBags') {
+      row.noOfBagsArray = [...(row.noOfBagsArray || [])]
+      row.noOfBagsArray[batchIndex] = value
+    }
+    
+    // Auto-calculate quantity for this batch: packing size * no. of bags
+    const packingSize = parseFloat(row.packingSizeArray?.[batchIndex]) || 0
+    const noOfBags = parseFloat(row.noOfBagsArray?.[batchIndex]) || 0
+    const calculatedQuantity = packingSize * noOfBags
+    
+    row.quantityArray = [...(row.quantityArray || [])]
+    row.quantityArray[batchIndex] = calculatedQuantity > 0 ? calculatedQuantity.toString() : ''
+    
+    // Calculate total quantity: sum of all quantities
+    const totalQty = row.quantityArray.reduce((sum, qty) => {
+      const qtyNum = parseFloat(qty) || 0
+      return sum + qtyNum
+    }, 0)
+    row.totalQuantity = totalQty > 0 ? totalQty.toString() : ''
+    
+    updated[rowIndex] = row
+    setter(updated)
+    scheduleSave('dispatch', row, rowIndex)
+  }
 
 export default function FloorIncharge({ user }) {
   const userId = useUserId()
@@ -96,6 +197,14 @@ export default function FloorIncharge({ user }) {
   const [dailyFinalized,     setDailyFinalized]     = useState(false)
   const [screeningFinalized, setScreeningFinalized] = useState(false)
   const [dispatchFinalized,  setDispatchFinalized]  = useState(false)
+
+  // ── Date pickers for each tab (remembered separately) ──
+  const [dailyRepackingDate, setDailyRepackingDate] = useState('')
+  const [screeningDate,      setScreeningDate]      = useState('')
+  const [dispatchDate,       setDispatchDate]       = useState('')
+
+  // ── Batch number input state for dispatch tab ──
+  const [dispatchBatchInputs, setDispatchBatchInputs] = useState({})
 
   // Keep a stable ref to userId so debounced callbacks always see the latest value
   const userIdRef = useRef(userId)
@@ -294,12 +403,15 @@ export default function FloorIncharge({ user }) {
   }
 
   // ── Permanent save (finalize) ─────────────────────────────────────────────
-  const handlePermanentSave = async (tableType, rows) => {
+  const handlePermanentSave = async (tableType, rows, tabDate) => {
     if (!supabaseReady || !userId) return
     setIsSaving(true)
     try {
       const userName = user?.name || 'Unknown'
-      for (const row of rows) {
+      // Apply tab date to all rows before saving
+      const rowsWithDate = applyDateToRows(rows, tabDate)
+      
+      for (const row of rowsWithDate) {
         const hasData = Object.entries(row)
           .filter(([k]) => !k.startsWith('_'))
           .some(([, v]) => v !== '')
@@ -323,14 +435,17 @@ export default function FloorIncharge({ user }) {
       if (tableType === 'daily_repacking') {
         setDailyRepackingData([emptyDailyRow()])
         setDailyFinalized(false)
+        setDailyRepackingDate('')
       }
       if (tableType === 'screening') {
         setScreeningData([emptyScreeningRow()])
         setScreeningFinalized(false)
+        setScreeningDate('')
       }
       if (tableType === 'dispatch') {
         setDispatchData([emptyDispatchRow()])
         setDispatchFinalized(false)
+        setDispatchDate('')
       }
 
       setMessage('Data saved permanently!')
@@ -344,9 +459,9 @@ export default function FloorIncharge({ user }) {
   }
 
   const getCurrentSaveFunction = () => {
-    if (activeTable === 'daily_repacking') return () => handlePermanentSave('daily_repacking', dailyRepackingData)
-    if (activeTable === 'screening')       return () => handlePermanentSave('screening', screeningData)
-    if (activeTable === 'dispatch')        return () => handlePermanentSave('dispatch', dispatchData)
+    if (activeTable === 'daily_repacking') return () => handlePermanentSave('daily_repacking', dailyRepackingData, dailyRepackingDate)
+    if (activeTable === 'screening')       return () => handlePermanentSave('screening', screeningData, screeningDate)
+    if (activeTable === 'dispatch')        return () => handlePermanentSave('dispatch', dispatchData, dispatchDate)
   }
 
   // ── Status helpers ────────────────────────────────────────────────────────
@@ -360,7 +475,7 @@ export default function FloorIncharge({ user }) {
 
   const tableButtons = [
     { key: 'daily_repacking', label: 'Daily Repacking', labelHi: 'दैनिक रीपैकिंग' },
-    { key: 'screening',       label: 'Screening',       labelHi: 'स्क्रीनिंग'     },
+    { key: 'screening',       label: 'Re-screening',     labelHi: 'पुन: स्क्रीनिंग'   },
     { key: 'dispatch',        label: 'Dispatch',        labelHi: 'डिस्पैच'        },
   ]
 
@@ -401,11 +516,15 @@ export default function FloorIncharge({ user }) {
               </span>
             )}
           </div>
+          <div className="fi-date-picker-bar">
+            <label className="fi-date-picker-label">Select Date / तारीख चुनें</label>
+            <input type="date" value={dailyRepackingDate} onChange={e => setDailyRepackingDate(e.target.value)} className="fi-date-picker" />
+          </div>
           <div className="fi-table-wrap">
             <table className="fi-table">
               <thead>
                 <tr>
-                  <th>Date</th><th>Material Grade</th><th>Batch No.</th>
+                  <th>Material Grade</th><th>Batch No.</th>
                   <th>Old Brand</th><th>Old Packing</th>
                   <th>New Brand</th><th>New Packing</th>
                   <th>Input</th><th>Output</th><th>Loss</th>
@@ -415,7 +534,6 @@ export default function FloorIncharge({ user }) {
               <tbody>
                 {dailyRepackingData.map((row, idx) => (
                   <tr key={row._id || `dr_${idx}`}>
-                    <td><input type="date"  value={row.date}          onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'date', e.target.value)}          className="fi-input" /></td>
                     <td><input type="text"  value={row.materialGrade} onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'materialGrade', e.target.value)} className="fi-input" /></td>
                     <td><input type="text"  value={row.batchNo}       onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'batchNo', e.target.value)}       className="fi-input" /></td>
                     <td><input type="text"  value={row.oldBrand}      onChange={e => handleChange('daily_repacking', setDailyRepackingData, dailyRepackingData, idx, 'oldBrand', e.target.value)}      className="fi-input" /></td>
@@ -438,22 +556,26 @@ export default function FloorIncharge({ user }) {
         </div>
       )}
 
-      {/* Screening */}
+      {/* Re-screening */}
       {activeTable === 'screening' && (
         <div className="fi-content">
           <div className="fi-mat-title">
-            Screening
+            Re-screening
             {getStatus(screeningData, screeningFinalized) !== 'empty' && (
               <span className={`fi-status-badge fi-status-${getStatus(screeningData, screeningFinalized)}`}>
                 {getStatus(screeningData, screeningFinalized) === 'finalized' ? 'Finalized' : 'Draft'}
               </span>
             )}
           </div>
+          <div className="fi-date-picker-bar">
+            <label className="fi-date-picker-label">Select Date / तारीख चुनें</label>
+            <input type="date" value={screeningDate} onChange={e => setScreeningDate(e.target.value)} className="fi-date-picker" />
+          </div>
           <div className="fi-table-wrap">
             <table className="fi-table">
               <thead>
                 <tr>
-                  <th>Date</th><th>Material Grade</th><th>Batch No.</th>
+                  <th>Material Grade</th><th>Batch No.</th>
                   <th>Input Quantity</th><th>Granules</th><th>Fines</th><th>Process Loss</th>
                   <th style={{ width: '40px', textAlign: 'center' }}>Action</th>
                 </tr>
@@ -461,7 +583,6 @@ export default function FloorIncharge({ user }) {
               <tbody>
                 {screeningData.map((row, idx) => (
                   <tr key={row._id || `sc_${idx}`}>
-                    <td><input type="date" value={row.date}          onChange={e => handleChange('screening', setScreeningData, screeningData, idx, 'date', e.target.value)}          className="fi-input" /></td>
                     <td><input type="text" value={row.materialGrade} onChange={e => handleChange('screening', setScreeningData, screeningData, idx, 'materialGrade', e.target.value)} className="fi-input" /></td>
                     <td><input type="text" value={row.batchNo}       onChange={e => handleChange('screening', setScreeningData, screeningData, idx, 'batchNo', e.target.value)}       className="fi-input" /></td>
                     <td><input type="text" value={row.inputQuantity} onChange={e => handleChange('screening', setScreeningData, screeningData, idx, 'inputQuantity', e.target.value)} className="fi-input" /></td>
@@ -492,30 +613,171 @@ export default function FloorIncharge({ user }) {
               </span>
             )}
           </div>
+          <div className="fi-date-picker-bar">
+            <label className="fi-date-picker-label">Select Date / तारीख चुनें</label>
+            <input type="date" value={dispatchDate} onChange={e => setDispatchDate(e.target.value)} className="fi-date-picker" />
+          </div>
           <div className="fi-table-wrap">
             <table className="fi-table">
               <thead>
                 <tr>
-                  <th>Date</th><th>Vehicle No.</th><th>Customer Name</th>
+                  <th>Vehicle No.</th><th>Customer Name</th>
                   <th>Material Grade</th><th>Batch No.</th>
-                  <th>Packing Size</th><th>No. of Bags</th><th>Total Quantity</th>
+                  <th>Packing Size</th><th>No. of Bags</th><th>Quantity</th><th>Total Quantity</th>
                   <th style={{ width: '40px', textAlign: 'center' }}>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {dispatchData.map((row, idx) => (
-                  <tr key={row._id || `di_${idx}`}>
-                    <td><input type="date" value={row.date}          onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'date', e.target.value)}          className="fi-input" /></td>
-                    <td><input type="text" value={row.vehicleNo}     onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'vehicleNo', e.target.value)}     className="fi-input" /></td>
-                    <td><input type="text" value={row.customerName}  onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'customerName', e.target.value)}  className="fi-input" /></td>
-                    <td><input type="text" value={row.materialGrade} onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'materialGrade', e.target.value)} className="fi-input" /></td>
-                    <td><input type="text" value={row.batchNo}       onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'batchNo', e.target.value)}       className="fi-input" /></td>
-                    <td><input type="text" value={row.packingSize}   onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'packingSize', e.target.value)}   className="fi-input" /></td>
-                    <td><input type="text" value={row.noOfBags}      onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'noOfBags', e.target.value)}      className="fi-input" /></td>
-                    <td><input type="text" value={row.totalQuantity} onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'totalQuantity', e.target.value)} className="fi-input" /></td>
-                    <td className="fi-action-cell"><button onClick={() => handleDeleteRow('dispatch', setDispatchData, dispatchData, idx)} className="fi-btn-delete">✕</button></td>
-                  </tr>
-                ))}
+                {dispatchData.map((row, idx) => {
+                  const batches = parseBatchNumbers(row.batchNo)
+                  return (
+                    <tr key={row._id || `di_${idx}`}>
+                      <td><input type="text" value={row.vehicleNo}     onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'vehicleNo', e.target.value)}     className="fi-input" /></td>
+                      <td><input type="text" value={row.customerName}  onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'customerName', e.target.value)}  className="fi-input" /></td>
+                      <td><input type="text" value={row.materialGrade} onChange={e => handleChange('dispatch', setDispatchData, dispatchData, idx, 'materialGrade', e.target.value)} className="fi-input" /></td>
+                      
+                      {/* Combined Batch + Packing Row Structure */}
+                      <td className="fi-batch-cell">
+                        <div className="fi-batch-container">
+                          {batches.map((batchNo, bIdx) => (
+                            <div key={bIdx} className="fi-batch-item">
+                              <span className="fi-batch-text">{batchNo}</span>
+                              <button 
+                                onClick={() => removeBatchNumber('dispatch', setDispatchData, dispatchData, idx, batchNo)}
+                                className="fi-batch-remove"
+                                title="Remove batch"
+                              >×</button>
+                            </div>
+                          ))}
+                          <div className="fi-batch-input-row">
+                            <input
+                              type="text"
+                              value={dispatchBatchInputs[idx] || ''}
+                              onChange={e => setDispatchBatchInputs(prev => ({ ...prev, [idx]: e.target.value }))}
+                              onKeyPress={e => {
+                                if (e.key === 'Enter' && dispatchBatchInputs[idx]?.trim()) {
+                                  e.preventDefault()
+                                  const inputValue = dispatchBatchInputs[idx].trim()
+                                  setDispatchBatchInputs(prevInputs => {
+                                    const newInputs = { ...prevInputs }
+                                    delete newInputs[idx]
+                                    return newInputs
+                                  })
+                                  addBatchNumber('dispatch', setDispatchData, dispatchData, idx, inputValue)
+                                }
+                              }}
+                              placeholder="Enter batch no."
+                              className="fi-batch-input"
+                              autoFocus={false}
+                            />
+                            <button
+                              type="button"
+                              onClick={e => {
+                                e.preventDefault()
+                                const currentInput = dispatchBatchInputs[idx]?.trim() || ''
+                                if (currentInput) {
+                                  setDispatchBatchInputs(prevInputs => {
+                                    const newInputs = { ...prevInputs }
+                                    delete newInputs[idx]
+                                    return newInputs
+                                  })
+                                  addBatchNumber('dispatch', setDispatchData, dispatchData, idx, currentInput)
+                                }
+                              }}
+                              className="fi-batch-add-btn"
+                              title="Add batch number"
+                            >+</button>
+                          </div>
+                        </div>
+                      </td>
+                      
+                      {/* Packing Size Column - Aligned with Batch Items */}
+                      <td className="fi-packing-cell">
+                        <div className="fi-packing-container">
+                          {batches.map((_, bIdx) => (
+                            <input
+                              key={`ps-${idx}-${bIdx}`}
+                              type="text"
+                              value={row.packingSizeArray?.[bIdx] || ''}
+                              onChange={e => updatePackingDataAndCalculate(setDispatchData, dispatchData, idx, bIdx, 'packingSize', e.target.value)}
+                              placeholder="Size"
+                              className="fi-packing-input"
+                            />
+                          ))}
+                          {batches.length === 0 && (
+                            <input
+                              type="text"
+                              value={row.packingSizeArray?.[0] || ''}
+                              onChange={e => updatePackingDataAndCalculate(setDispatchData, dispatchData, idx, 0, 'packingSize', e.target.value)}
+                              placeholder="Size"
+                              className="fi-packing-input"
+                            />
+                          )}
+                          {/* Empty space for input row */}
+                          {batches.length > 0 && <div style={{ height: '32px' }}></div>}
+                        </div>
+                      </td>
+                      
+                      {/* No. of Bags Column - Aligned with Batch Items */}
+                      <td className="fi-packing-cell">
+                        <div className="fi-packing-container">
+                          {batches.map((_, bIdx) => (
+                            <input
+                              key={`nb-${idx}-${bIdx}`}
+                              type="text"
+                              value={row.noOfBagsArray?.[bIdx] || ''}
+                              onChange={e => updatePackingDataAndCalculate(setDispatchData, dispatchData, idx, bIdx, 'noOfBags', e.target.value)}
+                              placeholder="Bags"
+                              className="fi-packing-input"
+                            />
+                          ))}
+                          {batches.length === 0 && (
+                            <input
+                              type="text"
+                              value={row.noOfBagsArray?.[0] || ''}
+                              onChange={e => updatePackingDataAndCalculate(setDispatchData, dispatchData, idx, 0, 'noOfBags', e.target.value)}
+                              placeholder="Bags"
+                              className="fi-packing-input"
+                            />
+                          )}
+                          {/* Empty space for input row */}
+                          {batches.length > 0 && <div style={{ height: '32px' }}></div>}
+                        </div>
+                      </td>
+                      
+                      {/* Quantity Column - Auto-calculated (Packing Size * No. of Bags) */}
+                      <td className="fi-packing-cell">
+                        <div className="fi-packing-container">
+                          {batches.map((_, bIdx) => {
+                            const packingSize = parseFloat(row.packingSizeArray?.[bIdx]) || 0
+                            const noOfBags = parseFloat(row.noOfBagsArray?.[bIdx]) || 0
+                            const calculatedQty = packingSize * noOfBags
+                            return (
+                              <div key={`qty-${idx}-${bIdx}`} className="fi-quantity-display">
+                                {calculatedQty > 0 ? calculatedQty : '-'}
+                              </div>
+                            )
+                          })}
+                          {batches.length === 0 && <div className="fi-quantity-display">-</div>}
+                          {/* Empty space for input row */}
+                          {batches.length > 0 && <div style={{ height: '32px' }}></div>}
+                        </div>
+                      </td>
+                      
+                      {/* Total Quantity Column - Sum of all Quantities */}
+                      <td className="fi-total-qty-cell">
+                        <div className="fi-total-qty-display">
+                          {row.quantityArray && row.quantityArray.length > 0
+                            ? row.quantityArray.reduce((sum, qty) => sum + (parseFloat(qty) || 0), 0)
+                            : '-'
+                          }
+                        </div>
+                      </td>
+                      
+                      <td className="fi-action-cell"><button onClick={() => handleDeleteRow('dispatch', setDispatchData, dispatchData, idx)} className="fi-btn-delete">✕</button></td>
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>

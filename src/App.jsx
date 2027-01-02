@@ -14,6 +14,7 @@ const DryerSection     = lazy(() => import('./components/DryerSection.jsx'))
 const SlurryOperator   = lazy(() => import('./components/SlurryOperator.jsx'))
 const QualityCheck     = lazy(() => import('./components/QualityCheck/QualityCheck.jsx'))
 const ProductionActivity = lazy(() => import('./components/ProductionActivity.jsx'))
+const FloorIncharge    = lazy(() => import('./components/FloorIncharge.jsx'))
 
 // Map nav-tab labels → the section key stored in app_users.sections
 const ALL_TABS = [
@@ -23,6 +24,7 @@ const ALL_TABS = [
   { label: 'Slurry Operator',     key: 'slurry'       },
   { label: 'Thermopack Operator', key: 'thermopack'   },
   { label: 'Dryer Operator',      key: 'dryer'        },
+  { label: 'Floor Incharge',      key: 'floor_incharge' },
   { label: 'Store',               key: 'store'        },
 ]
 
@@ -270,6 +272,14 @@ export default function App() {
             </Suspense>
           </ErrorBoundary>
         )
+      case 'Floor Incharge':
+        return (
+          <ErrorBoundary label="Floor Incharge">
+            <Suspense fallback={<SectionLoader />}>
+              <FloorIncharge user={user} />
+            </Suspense>
+          </ErrorBoundary>
+        )
       default:
         return null
     }
@@ -278,6 +288,27 @@ export default function App() {
   // Admins get the box layout; every other role keeps the normal tabbed app.
   if (user.role === 'admin') {
     return <AdminPanel user={user} onSignOut={handleSignOut} />
+  }
+
+  // Floor Incharge operators get full-width layout (not constrained by main-content max-width)
+  if (activeNav === 'Floor Incharge') {
+    return (
+      <div className="app">
+        <Header user={user} onSignOut={handleSignOut} />
+        <TopNav
+          tabs={allowedTabs}
+          active={activeNav}
+          onChange={setActiveNav}
+        />
+        <main className="main-content-full">
+          {renderContent()}
+        </main>
+        <footer className="app-footer">
+          <span>Online</span>
+          <span>SHAKTI/PROD/02 · Rev 02</span>
+        </footer>
+      </div>
+    )
   }
 
   return (

@@ -44,6 +44,7 @@
 .adm-red    { --c: #ee5a4a; --bg: #fde3df; }
 .adm-cyan   { --c: #26a9d8; --bg: #dcf1fa; }
 .adm-teal   { --c: #1fb58f; --bg: #d9f5ec; }
+.adm-indigo { --c: #6366f1; --bg: #e0e7ff; }
 
 .adm-mobile-foot { display: none; }
 
